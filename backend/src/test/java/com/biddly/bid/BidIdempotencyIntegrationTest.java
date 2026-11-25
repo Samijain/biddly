@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -31,6 +32,8 @@ import com.biddly.TestcontainersConfiguration;
 import com.biddly.auction.Auction;
 import com.biddly.auction.AuctionRepository;
 import com.biddly.auction.AuctionStatus;
+import com.biddly.auth.AccessTokens;
+import com.biddly.auth.JwtService;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
 
@@ -68,6 +71,9 @@ class BidIdempotencyIntegrationTest {
 
     @Autowired
     UserRepository userRepository;
+
+    @Autowired
+    JwtService jwtService;
 
     private RestClient client;
     private Auction auction;
@@ -184,8 +190,9 @@ class BidIdempotencyIntegrationTest {
     private Outcome bid(User bidder, String amount, String key) {
         var request = client.post()
                 .uri("/api/v1/auctions/{id}/bids", auction.getId())
+                .header(HttpHeaders.AUTHORIZATION, AccessTokens.bearer(jwtService, bidder))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("bidderId", bidder.getId(), "amount", new BigDecimal(amount)));
+                .body(Map.of("amount", new BigDecimal(amount)));
         if (key != null) {
             request = request.header("Idempotency-Key", key);
         }

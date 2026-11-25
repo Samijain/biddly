@@ -6,6 +6,32 @@ The *why* and *how* behind each change is in [docs/DEVELOPMENT_LOG.md](docs/DEVE
 
 ## [Unreleased]
 
+### Added - Challenge 11c: ownership and "My bids" (2026-11-24)
+
+- `AuctionService`: only an auction's seller may edit, publish or cancel it. Anyone else gets `403 NOT_AUCTION_OWNER`, checked after the `404` and before every `422` rule (R1).
+- `BidService.listMyBids` and `BidRepository.findMyBids`: one JPQL query with `group by`, `max(...)`, a `left join` on the leading bidder and a constructor expression into `MyBidResponse` (US-24).
+- New test `AuctionServiceTest.Ownership.refusesSomeoneElseWhateverTheirIdIs`: the seller has the higher id, which catches an owner check written with `compareTo(...) < 0`.
+- All Challenge 11c tests enabled: 166/166 backend tests. R1 and R29 are done; US-24 and US-31 are done.
+
+### Added - Challenge 11c starter: protect the API (2026-11-24)
+
+- **Deny by default (R29):** without a valid access token only browsing (`GET` auctions, bids, categories), the auth endpoints and the health check work. Everything else gets `401`.
+- `JsonSecurityErrors`: the security filter's `401 UNAUTHENTICATED`, `401 INVALID_ACCESS_TOKEN` and `403 FORBIDDEN` in the `ApiError` shape.
+- `CorsConfig` is now a `CorsConfigurationSource` bean used by Spring Security, so preflight requests work without a token.
+- **Breaking API change:** `sellerId` (create auction) and `bidderId` (place bid) are no longer read from the body. The seller and the bidder are the signed-in user (`CurrentUser.id(jwt)`).
+- `GET /api/v1/me/bids` with `MyBidResponse`, and the stub `BidService.listMyBids` (`501`).
+- The services' update, publish and cancel methods get the caller's id, for the ownership check (R1) in Challenge 11c.
+- Tests:
+  - `AccessTokens` test helper, and every existing write test now sends a token.
+  - `ApiSecurityIntegrationTest`: 12 enabled tests and 2 disabled.
+  - Disabled: `AuctionServiceTest.Ownership` (6) and `MyBidsIntegrationTest` (5).
+- Frontend:
+  - refresh-and-retry once on a `401`, keeping the same `Idempotency-Key`;
+  - `RequireAuth` protects the create, edit and My bids pages (US-31);
+  - the "Bid as" picker and the demo seller id are gone, and the bid panel says **Sign in to bid** when signed out;
+  - seller actions show only for the seller;
+  - a **My bids** page and header link.
+
 ### Added - Authentication reference (2026-11-24)
 
 - `docs/authentication.md`: how sign-in and access work end to end, with diagrams. It covers the algorithms (BCrypt with salt, HS256 JWT, SHA-256 refresh-token hashes, `SecureRandom`), every flow (register, sign in, request checks, refresh with reuse detection, page load, sign out), threats and defences, known trade-offs, and what's protected today. Linked from `architecture.md`, the primer and `AGENTS.md`, and updated with each auth challenge.

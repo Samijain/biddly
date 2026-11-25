@@ -16,16 +16,18 @@ import { useState } from 'react'
 import { Link as RouterLink } from 'react-router'
 
 import { ApiError } from '../../../lib/http'
+import { useAuth } from '../../auth/hooks'
 import { useCancelAuction, usePublishAuction } from '../hooks'
 import type { Auction, AuctionStatus } from '../types'
 
 const cancellable: readonly AuctionStatus[] = ['DRAFT', 'SCHEDULED', 'ACTIVE']
 
 /**
- * Seller controls on the details page. The buttons only mirror the rules for a nicer UI;
- * the server enforces them. Until sign-in exists (Milestone 5) everyone sees them.
+ * Seller controls on the details page, shown to the seller only. Hiding them is for a nicer UI, not security:
+ * anyone can still send the request, and the server refuses it unless they own the auction (R1).
  */
 export function AuctionActions({ auction }: { auction: Auction }) {
+  const { account } = useAuth()
   const publish = usePublishAuction()
   const cancel = useCancelAuction()
   const [confirmingCancel, setConfirmingCancel] = useState(false)
@@ -33,7 +35,7 @@ export function AuctionActions({ auction }: { auction: Auction }) {
   const canPublish = auction.status === 'DRAFT'
   const canEdit = auction.status === 'DRAFT'
   const canCancel = cancellable.includes(auction.status) && auction.leadingBidder === null
-  if (!canPublish && !canCancel) return null
+  if (account?.id !== auction.seller.id || (!canPublish && !canCancel)) return null
 
   const error = publish.error ?? cancel.error
   const busy = publish.isPending || cancel.isPending

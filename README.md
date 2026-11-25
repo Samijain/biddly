@@ -81,12 +81,13 @@ cd frontend; npm run lint; npm run typecheck
 |---|---|---|
 | GET | `/api/v1/auctions?status=ACTIVE&page=0&size=20` | Done |
 | GET | `/api/v1/auctions/{id}` | Done |
-| POST | `/api/v1/auctions` | Done (creates a `DRAFT` auction) |
-| PUT | `/api/v1/auctions/{id}` | Done (edits a `DRAFT`) |
-| POST | `/api/v1/auctions/{id}/publish` | Done (`DRAFT` to `ACTIVE` or `SCHEDULED`) |
-| POST | `/api/v1/auctions/{id}/cancel` | Done (to `CANCELLED`) |
+| POST | `/api/v1/auctions` | Done (creates a `DRAFT`; the seller is the signed-in user) |
+| PUT | `/api/v1/auctions/{id}` | Done (edits a `DRAFT`; owner only, `403 NOT_AUCTION_OWNER`) |
+| POST | `/api/v1/auctions/{id}/publish` | Done (`DRAFT` to `ACTIVE` or `SCHEDULED`; owner only) |
+| POST | `/api/v1/auctions/{id}/cancel` | Done (to `CANCELLED`; owner only) |
 | GET | `/api/v1/auctions/{id}/bids` | Done (newest first) |
-| POST | `/api/v1/auctions/{id}/bids` | Done (rules R3-R5; concurrent bids are serialised by a row lock) |
+| POST | `/api/v1/auctions/{id}/bids` | Done (the bidder is the signed-in user; rules R3-R5; concurrent bids are serialised by a row lock) |
+| GET | `/api/v1/me/bids` | Done (auctions I've bid on, my highest bid, whether I'm leading; newest first) |
 | GET | `/api/v1/categories` | Done |
 | POST | `/api/v1/auth/register` | Done (BCrypt hash; `409 EMAIL_TAKEN`, `422 PASSWORD_TOO_LONG`) |
 | POST | `/api/v1/auth/login` | Done (access token in the body, refresh token in an `HttpOnly` cookie; `401 INVALID_CREDENTIALS`, `403 ACCOUNT_SUSPENDED`) |
@@ -94,6 +95,8 @@ cd frontend; npm run lint; npm run typecheck
 | POST | `/api/v1/auth/logout` | Done (`204`, revokes the token and deletes the cookie) |
 | GET | `/api/v1/auth/me` | Done (needs `Authorization: Bearer <access token>`) |
 | GET | `/actuator/health` | Done |
+
+Only the `GET` endpoints for auctions, bids and categories, the auth endpoints (except `/me`) and the health check work without a token. Everything else needs `Authorization: Bearer <access token>` and answers `401` without one. Details: [docs/authentication.md](docs/authentication.md).
 
 Errors always use the same JSON shape:
 

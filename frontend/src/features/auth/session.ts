@@ -1,4 +1,4 @@
-import { setAccessToken } from '../../lib/accessToken'
+import { setAccessToken, setAccessTokenRenewer } from '../../lib/accessToken'
 import * as authApi from './api'
 import type { Account, LoginInput, TokenResponse } from './types'
 
@@ -59,6 +59,11 @@ export function refreshSession(): Promise<void> {
     })
   return refreshInFlight
 }
+
+setAccessTokenRenewer(async () => {
+  await refreshSession()
+  return state.status === 'signedIn'
+})
 
 /** On page load: a refresh cookie from an earlier visit signs the user straight back in. */
 export function restoreSession(): Promise<void> {

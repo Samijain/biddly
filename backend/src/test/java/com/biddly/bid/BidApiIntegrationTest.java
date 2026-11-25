@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -22,6 +23,8 @@ import com.biddly.TestcontainersConfiguration;
 import com.biddly.auction.Auction;
 import com.biddly.auction.AuctionRepository;
 import com.biddly.auction.AuctionStatus;
+import com.biddly.auth.AccessTokens;
+import com.biddly.auth.JwtService;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
 
@@ -44,8 +47,13 @@ class BidApiIntegrationTest {
     @Autowired
     UserRepository userRepository;
 
+    @Autowired
+    JwtService jwtService;
+
     private Auction auction;
     private User bidder;
+    private String sellerToken;
+    private String bidderToken;
 
     @BeforeEach
     void setUp() {
@@ -58,6 +66,8 @@ class BidApiIntegrationTest {
                 Instant.now().minus(1, ChronoUnit.HOURS), Instant.now().plus(1, ChronoUnit.DAYS));
         ReflectionTestUtils.setField(live, "status", AuctionStatus.ACTIVE);
         auction = auctionRepository.save(live);
+        sellerToken = AccessTokens.bearer(jwtService, seller);
+        bidderToken = AccessTokens.bearer(jwtService, bidder);
     }
 
     @Test
@@ -80,7 +90,8 @@ class BidApiIntegrationTest {
     void rejectsABidWithoutAnAmount() {
         assertThat(mvc.post().uri("/api/v1/auctions/{id}/bids", auction.getId())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"bidderId\": %d}".formatted(bidder.getId())))
+                .header(HttpHeaders.AUTHORIZATION, bidderToken)
+                .content("{}"))
                 .hasStatus(HttpStatus.BAD_REQUEST)
                 .bodyJson()
                 .extractingPath("$.fieldErrors.amount").isNotNull();
@@ -91,7 +102,8 @@ class BidApiIntegrationTest {
     void rejectsABidWithPaise() {
         assertThat(mvc.post().uri("/api/v1/auctions/{id}/bids", auction.getId())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"bidderId\": %d, \"amount\": 100.50}".formatted(bidder.getId())))
+                .header(HttpHeaders.AUTHORIZATION, bidderToken)
+                .content("{\"amount\": 100.50}"))
                 .hasStatus(HttpStatus.BAD_REQUEST)
                 .bodyJson()
                 .extractingPath("$.fieldErrors.amount").isEqualTo("must be in whole rupees");
@@ -102,10 +114,11 @@ class BidApiIntegrationTest {
     void refusesToCancelAnAuctionOnceItHasABid() {
         assertThat(mvc.post().uri("/api/v1/auctions/{id}/bids", auction.getId())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"bidderId\": %d, \"amount\": 100.00}".formatted(bidder.getId())))
+                .header(HttpHeaders.AUTHORIZATION, bidderToken)
+                .content("{\"amount\": 100.00}"))
                 .hasStatus(HttpStatus.CREATED);
 
-        assertThat(mvc.post().uri("/api/v1/auctions/{id}/cancel", auction.getId()))
+        assertThat(mvc.post().uri("/api/v1/auctions/{id}/cancel", auction.getId()).header(HttpHeaders.AUTHORIZATION, sellerToken))
                 .hasStatus(HttpStatus.UNPROCESSABLE_CONTENT)
                 .bodyJson()
                 .extractingPath("$.code").isEqualTo("AUCTION_HAS_BIDS");
@@ -121,7 +134,8 @@ class BidApiIntegrationTest {
     void storesAnAcceptedBidAndTheNewPrice() {
         assertThat(mvc.post().uri("/api/v1/auctions/{id}/bids", auction.getId())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"bidderId\": %d, \"amount\": 100.00}".formatted(bidder.getId())))
+                .header(HttpHeaders.AUTHORIZATION, bidderToken)
+                .content("{\"amount\": 100.00}"))
                 .hasStatus(HttpStatus.CREATED);
 
         assertThat(mvc.get().uri("/api/v1/auctions/{id}/bids", auction.getId()))

@@ -6,6 +6,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,11 +20,15 @@ import org.springframework.web.bind.annotation.RestController;
 import com.biddly.auction.dto.AuctionResponse;
 import com.biddly.auction.dto.CreateAuctionRequest;
 import com.biddly.auction.dto.UpdateAuctionRequest;
+import com.biddly.auth.CurrentUser;
 import com.biddly.common.PageResponse;
 
 import jakarta.validation.Valid;
 
-/** Controllers translate HTTP to service calls. Business rules never live here. */
+/**
+ * Controllers translate HTTP to service calls. Business rules never live here.
+ * The write endpoints need an access token (SecurityConfig); the caller's id comes from it, never from the body.
+ */
 @RestController
 @RequestMapping("/api/v1/auctions")
 public class AuctionController {
@@ -46,25 +52,26 @@ public class AuctionController {
     }
 
     @PostMapping
-    ResponseEntity<AuctionResponse> create(@Valid @RequestBody CreateAuctionRequest request) {
-        var created = auctionService.createAuction(request);
+    ResponseEntity<AuctionResponse> create(@Valid @RequestBody CreateAuctionRequest request, @AuthenticationPrincipal Jwt jwt) {
+        var created = auctionService.createAuction(request, CurrentUser.id(jwt));
         return ResponseEntity.created(URI.create("/api/v1/auctions/" + created.id())).body(created);
     }
 
     /** PUT replaces all editable fields of a draft. Status is never part of the body; see publish and cancel. */
     @PutMapping("/{auctionId}")
-    AuctionResponse update(@PathVariable Long auctionId, @Valid @RequestBody UpdateAuctionRequest request) {
-        return auctionService.updateAuction(auctionId, request);
+    AuctionResponse update(@PathVariable Long auctionId, @Valid @RequestBody UpdateAuctionRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        return auctionService.updateAuction(auctionId, request, CurrentUser.id(jwt));
     }
 
     /** POST, not PUT/PATCH: the client asks for an action and the server decides the resulting status. */
     @PostMapping("/{auctionId}/publish")
-    AuctionResponse publish(@PathVariable Long auctionId) {
-        return auctionService.publishAuction(auctionId);
+    AuctionResponse publish(@PathVariable Long auctionId, @AuthenticationPrincipal Jwt jwt) {
+        return auctionService.publishAuction(auctionId, CurrentUser.id(jwt));
     }
 
     @PostMapping("/{auctionId}/cancel")
-    AuctionResponse cancel(@PathVariable Long auctionId) {
-        return auctionService.cancelAuction(auctionId);
+    AuctionResponse cancel(@PathVariable Long auctionId, @AuthenticationPrincipal Jwt jwt) {
+        return auctionService.cancelAuction(auctionId, CurrentUser.id(jwt));
     }
 }

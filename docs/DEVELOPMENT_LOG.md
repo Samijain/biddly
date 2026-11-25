@@ -1048,3 +1048,71 @@ You asked for one place that explains sign-in and access end to end, with the al
 - **Reference tables:** threats and defences, known trade-offs, what's protected today, and where the code is.
 
 It describes the code as it is, not the plan. It ends with what each later challenge (11c, 11d, 11e) has to add to it, and `AGENTS.md` now asks for it to be updated whenever authentication or authorization changes.
+---
+
+## Session 31 - 2026-11-24 - Challenge 11c starter: protect the API
+
+You asked for 11c. Your code is the ownership check (R1) in `AuctionService` and "My bids" (`BidService.listMyBids`, US-24). Everything around them is ready.
+
+**What I prepared:**
+- **Deny by default (R29).** `SecurityConfig` lists what's public (browsing, the auth endpoints, the health check) and ends with `anyRequest().authenticated()`. An endpoint added later is protected even if nobody remembers to list it. `ApiSecurityIntegrationTest` shows `GET /api/v1/not-a-real-endpoint` getting `401`, not `404`.
+- **JSON errors from the filter chain.** `JsonSecurityErrors` sends `UNAUTHENTICATED` (no token), `INVALID_ACCESS_TOKEN` (bad or expired token) and `FORBIDDEN` (for 11e) in the usual `ApiError` shape.
+- **Identity from the token.**
+  - `sellerId` and `bidderId` are gone from the request bodies. Controllers pass `CurrentUser.id(jwt)`, the signed `sub` claim.
+  - This was mechanical, so I did it. Your part is what the service does with the id.
+  - `updateAuction`, `publishAuction` and `cancelAuction` already receive `userId`, but don't use it yet.
+- **CORS became a `CorsConfigurationSource` bean.** With `.cors()` in the filter chain, the browser's preflight `OPTIONS` (which never carries a token) is answered before the token check.
+- **Tests:**
+  - `AccessTokens.bearer(jwtService, user)` signs a real token for a test user. The bid, idempotency and race tests now send one per bidder.
+  - 12 new enabled tests in `ApiSecurityIntegrationTest`.
+  - 13 disabled ones: 6 ownership unit tests, 2 ownership tests over HTTP, and 5 in `MyBidsIntegrationTest`.
+  - The "My bids" data is placed through the real API, in an order where the auction with the newest activity isn't the one with *my* newest bid. That catches sorting by the wrong time.
+- **Frontend:**
+  - `http.ts` refreshes once and retries on a `401`, keeping the same `Idempotency-Key`. 4 new tests.
+  - `RequireAuth` guards the create, edit and My bids pages (US-31).
+  - The "Bid as" picker is gone; the panel says **Sign in to bid** when signed out, and "This is your auction" to the seller.
+  - Seller actions show only for the seller. A **My bids** page and header link.
+- **Docs:** the Challenge 11c brief, and `authentication.md` sections 6, 9, 10, 11, 12 and 13.
+
+**How I checked the tests:** as before: back up the starter files, write a temporary solution, enable the tests, run them, restore.
+- The temporary solution passed all 13 challenge tests. It was a three-line owner check after each `findById`, and one JPQL query with `max(b.amount)`, `max(b.placedAt)`, `group by` and a constructor expression.
+- Without the solution the ownership tests fail, because the action goes through, and the "My bids" tests get `501`.
+
+**Results:** backend 165 tests, 152 pass and 13 skipped; frontend 36/36, with type check and lint clean.
+
+**Your running backend** picks the changes up through DevTools. If the restart looks stuck, stop it and run `.\mvnw.cmd spring-boot:run` again.
+---
+
+## Session 32 - 2026-11-24 - Challenge 11c: ownership and "My bids"
+
+You implemented the ownership check (R1) in `AuctionService` and "My bids" (US-24).
+
+**The ownership check took three rounds:**
+
+| Round | Check | What happened |
+|---|---|---|
+| 1 | `!auction.getSeller().equals(userId)` | A `User` is never equal to a `Long`, so **everyone** got `403`, the seller too. 10 tests that passed before failed |
+| 2 | `getSeller().getId().compareTo(userId) < 0` | The tests passed, but the rule was wrong: it refused only callers with a *bigger* id than the seller. Rohan (2) could change Meera's (3) auctions, and Asha (1) everyone's. The tests missed it because their seller always had the lower id |
+| 3 | `getSeller().getId().compareTo(userId) != 0` | Correct |
+
+I added `refusesSomeoneElseWhateverTheirIdIs`, where the seller has the higher id, so round 2's bug can't come back.
+
+**"My bids":** you weren't comfortable with JPQL yet, so we built the query step by step. In order: filter by `b.bidder.id`, `join b.auction a`, `group by` with `max(b.amount)` and `max(b.placedAt)`, `left join a.leadingBidder lb` with a `case` for `leading`, `order by max(b.placedAt) desc`, and a constructor expression into `MyBidResponse`. I then gave you the assembled query; you wired it into `BidRepository` and `BidService`. It's one SQL statement however many auctions you've bid on, so there's no N+1.
+
+**Lessons:**
+- **`equals` across types compiles but is always false.** `equals(Object)` accepts anything, so the compiler can't warn you. Compare ids with ids.
+- **"Not the same" is `!=`, not `<`.** A test that passes isn't proof: ask which inputs the tests *don't* try.
+- **`group by` rule:** every selected column is either inside an aggregate or listed in `group by`.
+- **A path like `a.leadingBidder.id` makes an inner join.** Use an explicit `left join` when the relationship can be `null`.
+
+**Review answers** (average about 3/10). The full model answers are in the chat.
+- Q1 (4): right about what an attacker could do. The bug class is **IDOR** (Broken Object Level Authorization, OWASP API #1), not `AuctionService`. Before 11c the write endpoints didn't even need a token. React can't fix it because attackers call the API directly with `curl` or DevTools.
+- Q2 (6): (a) and (b) `401`, (c) `403`, all correct. (d) is **`422 SELF_BIDDING_NOT_ALLOWED`**: Rohan may bid in general, and the request breaks a business rule (R3). 401 is "who are you?", 403 is "not allowed to touch this", 422 is "allowed to try, but it breaks a rule".
+- Q3 (8): correct. Missing: listing protected endpoints **fails open** (a forgotten endpoint is public and nobody notices); deny by default **fails closed** (it answers `401` and you notice in testing). `/me/bids` was protected without touching `SecurityConfig`.
+- Q4 (0): not understood. Every error tells the caller something. If status and time rules ran before ownership, a stranger could probe someone else's auction (`AUCTION_NOT_DRAFT`, `START_TIME_IN_PAST`) and learn its state: an **oracle**. The 404 comes first because you can't own what doesn't exist, and auctions are public anyway.
+- Q5 (0): not understood. A `401` from the filter means the controller never ran, so retrying is safe for *any* endpoint. The danger for "transfer money" without a key is a **timeout**: the server may have done the work and the reply was lost, so a retry pays twice. The Idempotency-Key (Challenge 10) covers that. Retry only once, so a broken session can't loop through refreshes.
+- Q6 (1): `304 Not Modified` is the browser's cache, not security. The public list shows **everyone's drafts to anyone**. The fix is to keep `DRAFT` out of the public list, add `GET /api/v1/me/auctions` for a seller's own auctions, and answer `404` to others for a draft's details.
+
+**Also this session:** you asked for test data, so I added 10 auctions (TV, fridge, AC, scooter, car) to your local dev database only: 5 live and 5 scheduled, from Asha, Rohan and Meera. They're not in a migration, so they aren't in Git.
+
+**Results:** backend 166/166 with nothing skipped; frontend 36/36. Next is 11d, Sign in with Google.

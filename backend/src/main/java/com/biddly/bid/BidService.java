@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.biddly.auction.AuctionRepository;
 import com.biddly.bid.dto.BidResponse;
+import com.biddly.bid.dto.MyBidResponse;
 import com.biddly.bid.dto.PlaceBidRequest;
 import com.biddly.common.ResourceNotFoundException;
 import com.biddly.user.UserRepository;
@@ -60,10 +61,10 @@ public class BidService {
      * Where you put the lookup matters. BidIdempotencyIntegrationTest's race test will tell you if it's in the wrong place.
      */
     @Transactional
-    public BidResponse placeBid(Long auctionId, PlaceBidRequest request, UUID idempotencyKey) {
+    public BidResponse placeBid(Long auctionId, PlaceBidRequest request, Long bidderId, UUID idempotencyKey) {
       Auction auction = auctionRepository.findByIdForUpdate(auctionId).orElseThrow(() -> new ResourceNotFoundException("Auction", auctionId));
       if(idempotencyKey != null) {
-          Optional<Bid> earlierBid = bidRepository.findByBidderIdAndIdempotencyKey(request.bidderId(), idempotencyKey);
+          Optional<Bid> earlierBid = bidRepository.findByBidderIdAndIdempotencyKey(bidderId, idempotencyKey);
           if (earlierBid.isPresent()) {
               Bid bid = earlierBid.get();
               if (auctionId.compareTo(bid.getAuction().getId()) == 0 && request.amount().compareTo(bid.getAmount()) == 0)
@@ -72,10 +73,28 @@ public class BidService {
                   throw new BusinessRuleException("IDEMPOTENCY_KEY_REUSED","This request key was already used for a different bid.");
           }
       }
-      User bidder = userRepository.findById(request.bidderId()).orElseThrow(() -> new ResourceNotFoundException("User", request.bidderId()));
+      User bidder = userRepository.findById(bidderId).orElseThrow(() -> new ResourceNotFoundException("User", bidderId));
       Instant clockNow = clock.instant();
       auction.acceptBid(bidder,request.amount(),clockNow);
       Bid bid = bidRepository.save(new Bid( auction, bidder, request.amount(), clockNow, idempotencyKey));
       return bidMapper.toResponse(bid);
+    }
+
+    /**
+     * CHALLENGE 11c: "My bids" (US-24), the auctions this user has bid on.
+     *
+     * <ul>
+     *   <li>One entry per auction, whatever its status, with this user's highest bid on it and the time of their
+     *       latest bid on it.</li>
+     *   <li>{@code leading} is true when this user is the auction's leading bidder.</li>
+     *   <li>Newest activity first: sorted by {@code myLastBidAt}, latest first.</li>
+     *   <li>Only this user's bids count. Auctions they never bid on aren't listed; no bids at all is an empty list.</li>
+     * </ul>
+     *
+     * You'll need a new query in {@link BidRepository}. Mind the number of SQL statements: one per auction is the
+     * N+1 problem from Milestone 2.
+     */
+    public List<MyBidResponse> listMyBids(Long bidderId) {
+        return bidRepository.findMyBids(bidderId);
     }
 }

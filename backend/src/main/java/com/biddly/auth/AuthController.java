@@ -66,10 +66,10 @@ public class AuthController {
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString()).build();
     }
 
-    /** The only endpoint so far that needs an access token; SecurityConfig checks it before this method runs. */
+    /** Needs an access token; SecurityConfig checks it before this method runs. */
     @GetMapping("/me")
     AccountResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return authService.currentAccount(Long.valueOf(jwt.getSubject()));
+        return authService.currentAccount(CurrentUser.id(jwt));
     }
 
     private ResponseEntity<TokenResponse> withSession(IssuedSession session) {

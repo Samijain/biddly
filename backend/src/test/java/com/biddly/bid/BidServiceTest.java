@@ -90,7 +90,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(auction));
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
 
-            var response = service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), null);
+            var response = service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, null);
 
             var saved = ArgumentCaptor.forClass(Bid.class);
             verify(bidRepository).save(saved.capture());
@@ -109,7 +109,7 @@ class BidServiceTest {
         void rejectsABidOnAnUnknownAuction() {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), null))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, null))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Auction 5");
             verify(bidRepository, never()).save(any());
@@ -120,7 +120,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(liveAuction(NOW.plus(1, ChronoUnit.HOURS))));
             when(userRepository.findById(2L)).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), null))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, null))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("User 2");
             verify(bidRepository, never()).save(any());
@@ -131,7 +131,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(liveAuction(NOW.plus(1, ChronoUnit.HOURS))));
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("10.00")), null))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("10.00")), 2L, null))
                     .isInstanceOf(BusinessRuleException.class)
                     .extracting("code").isEqualTo("BID_TOO_LOW");
             verify(bidRepository, never()).save(any());
@@ -142,7 +142,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(liveAuction(NOW)));
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), null))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, null))
                     .isInstanceOf(BusinessRuleException.class)
                     .extracting("code").isEqualTo("AUCTION_CLOSED");
             verify(bidRepository, never()).save(any());
@@ -160,7 +160,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(liveAuction(NOW.plus(1, ChronoUnit.HOURS))));
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
 
-            service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), null);
+            service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, null);
 
             verify(bidRepository, never()).findByBidderIdAndIdempotencyKey(any(), any());
             verify(bidRepository).save(any(Bid.class));
@@ -171,7 +171,7 @@ class BidServiceTest {
             when(auctionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(liveAuction(NOW.plus(1, ChronoUnit.HOURS))));
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
 
-            service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), key);
+            service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, key);
 
             var saved = ArgumentCaptor.forClass(Bid.class);
             verify(bidRepository).save(saved.capture());
@@ -190,7 +190,7 @@ class BidServiceTest {
             when(bidRepository.findByBidderIdAndIdempotencyKey(2L, key)).thenReturn(Optional.of(original));
 
             // "1000" and "1000.00" are the same amount.
-            var response = service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000")), key);
+            var response = service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000")), 2L, key);
 
             assertThat(response.id()).isEqualTo(42L);
             assertThat(response.placedAt()).isEqualTo(NOW.minus(1, ChronoUnit.MINUTES));
@@ -207,7 +207,7 @@ class BidServiceTest {
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
             when(bidRepository.findByBidderIdAndIdempotencyKey(2L, key)).thenReturn(Optional.of(original));
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1100.00")), key))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1100.00")), 2L, key))
                     .isInstanceOf(BusinessRuleException.class)
                     .extracting("code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
             verify(bidRepository, never()).save(any());
@@ -224,7 +224,7 @@ class BidServiceTest {
             when(userRepository.findById(2L)).thenReturn(Optional.of(rohan));
             when(bidRepository.findByBidderIdAndIdempotencyKey(2L, key)).thenReturn(Optional.of(original));
 
-            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(2L, new BigDecimal("1000.00")), key))
+            assertThatThrownBy(() -> service.placeBid(5L, new PlaceBidRequest(new BigDecimal("1000.00")), 2L, key))
                     .isInstanceOf(BusinessRuleException.class)
                     .extracting("code").isEqualTo("IDEMPOTENCY_KEY_REUSED");
             verify(bidRepository, never()).save(any());

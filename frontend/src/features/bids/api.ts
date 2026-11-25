@@ -1,17 +1,7 @@
 import { http } from '../../lib/http'
-import type { Bid, PlaceBidInput } from './types'
+import type { Bid, MyBid, PlaceBidInput } from './types'
 
 const useMocks = import.meta.env.VITE_USE_MOCKS === 'true'
-
-/**
- * Until sign-in exists (Milestone 5) the bidder is picked from the seeded users.
- * Asha is the seller of every demo auction, so bidding as her shows the self-bidding rule (R3).
- */
-export const DEMO_BIDDERS = [
-  { id: 2, displayName: 'Rohan Bidder' },
-  { id: 3, displayName: 'Meera Bidder' },
-  { id: 1, displayName: 'Asha Seller' },
-] as const
 
 export async function fetchBids(auctionId: number): Promise<Bid[]> {
   if (useMocks) return []
@@ -25,4 +15,9 @@ export async function placeBid(auctionId: number, input: PlaceBidInput, idempote
     body: JSON.stringify(input),
     headers: { 'Idempotency-Key': idempotencyKey },
   })
+}
+
+export async function fetchMyBids(): Promise<MyBid[]> {
+  if (useMocks) return []
+  return http<MyBid[]>('/api/v1/me/bids')
 }

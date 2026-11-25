@@ -16,11 +16,10 @@ import jakarta.validation.constraints.Size;
  * Rules that compare fields or need the database (end after start, seller exists) belong
  * in AuctionService.
  *
- * sellerId is temporary: in Milestone 5 it is taken from the signed-in user instead,
- * because a client must never be trusted to say who it is.
+ * There is no sellerId: the seller is the signed-in user (R29), because a client must never be trusted to say
+ * who it is. A sellerId sent anyway is ignored.
  */
 public record CreateAuctionRequest(
-        @NotNull Long sellerId,
         Long categoryId,
         @NotBlank @Size(max = 120) String title,
         @Size(max = 5000) String description,

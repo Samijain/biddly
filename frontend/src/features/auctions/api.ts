@@ -4,8 +4,6 @@ import type { Auction, AuctionInput, AuctionStatus, CategorySummary, PageRespons
 
 const useMocks = import.meta.env.VITE_USE_MOCKS === 'true'
 
-/** Until sign-in exists (Milestone 5) every auction is created by the seeded seller "Asha". */
-const DEMO_SELLER_ID = 1
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function fetchAuctions(status: AuctionStatus = 'ACTIVE'): Promise<PageResponse<Auction>> {
@@ -29,7 +27,8 @@ export async function fetchAuction(id: number): Promise<Auction> {
 
 export async function createAuction(input: AuctionInput): Promise<Auction> {
   if (useMocks) throw new Error('Creating auctions needs the real backend. Run `npm run dev` instead of `npm run dev:mock`.')
-  return http<Auction>('/api/v1/auctions', { method: 'POST', body: JSON.stringify({ sellerId: DEMO_SELLER_ID, ...input }) })
+  // No sellerId: the server takes the seller from the access token (R29).
+  return http<Auction>('/api/v1/auctions', { method: 'POST', body: JSON.stringify(input) })
 }
 
 export async function updateAuction(id: number, input: AuctionInput): Promise<Auction> {

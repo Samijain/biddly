@@ -20,7 +20,7 @@ stateDiagram-v2
 
 | # | Rule | Enforced by | Status |
 |---|---|---|---|
-| R1 | Only the auction owner can edit, publish or cancel it. Anyone else gets `403` | Service + auth (Challenge 11c) | ⏳ |
+| R1 | Only the auction owner can edit, publish or cancel it. Anyone else gets `403 NOT_AUCTION_OWNER`, checked after the `404` and before every `422` rule | `AuctionService` compares the seller with the signed-in user (Challenge 11c) | ✅ |
 | R2 | A published auction's price rules (starting price, increment) cannot change | `Auction.updateDetails` (Challenge 6, via R18) | ✅ |
 | R3 | A seller cannot bid on their own auction | `Auction.acceptBid`, comparing user ids (Challenge 7) | ✅ |
 | R4 | A bid must arrive before `endTime`, judged by the **server clock**. A bid at exactly `endTime` is too late | `Auction.acceptBid` with `now` from `BidService`'s `Clock` (Challenge 7) | ✅ |
@@ -53,7 +53,7 @@ stateDiagram-v2
 |---|---|---|---|
 | R27 | One account per email, compared case-insensitively. Registering a used email gives `409 EMAIL_TAKEN` | `AuthService.register` (stores the email in lower case, checks first, and turns a lost race on `uq_users_email_lower` into the same 409) (Challenge 11a) | ✅ |
 | R28 | A password is at least 8 characters and at most 72 bytes in UTF-8 (BCrypt's limit; `422 PASSWORD_TOO_LONG`), and is stored only as a BCrypt hash. A failed sign-in says "Wrong email or password" whether the email exists or not | `RegisterRequest`, `AuthService.register` with BCrypt (Challenge 11a, done); `AuthService.login` (Challenge 11b, done: `401 INVALID_CREDENTIALS`) | ✅ |
-| R29 | Every write needs a signed-in user (`401` otherwise). The seller and the bidder are the signed-in user, never ids from the request body | Spring Security filter chain; `sellerId` and `bidderId` leave the request DTOs (Challenge 11c) | ⏳ |
+| R29 | Every write needs a signed-in user (`401` otherwise). The seller and the bidder are the signed-in user, never ids from the request body | `SecurityConfig` denies by default (`401 UNAUTHENTICATED` or `INVALID_ACCESS_TOKEN`); the controllers pass `CurrentUser.id(jwt)`, and the DTOs have no `sellerId` or `bidderId` | ✅ (Challenge 11c) |
 | R30 | A Google sign-in is accepted only with a Google ID token whose signature, issuer, audience (our client ID) and expiry check out, and whose email is verified. The account is found by Google's account ID (`sub`), never by email alone | Google token verifier, `users.google_subject` (Challenge 11d) | ⏳ |
 | R31 | Google sign-in never takes over an existing password account with the same email: it gets `409 ACCOUNT_EXISTS` ("sign in with your password"). See Product decision 7 | Google sign-in service (Challenge 11d) | ⏳ |
 | R32 | Only a user whose seller status is `APPROVED` can create auctions (`403 SELLER_NOT_APPROVED` otherwise). A user can request seller access (`NONE` or `REJECTED` → `PENDING`); only an `ADMIN` can approve or reject a `PENDING` request. Bidding needs no approval | `User` seller-status methods, `AuctionService.createAuction`, admin endpoints (Challenge 11e) | ⏳ |

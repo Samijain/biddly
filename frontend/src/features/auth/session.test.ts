@@ -95,6 +95,61 @@ describe('session', () => {
     expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(['/api/v1/auth/login', '/api/v1/auth/refresh'])
   })
 
+  it('renews a refused access token and sends the request again, once', async () => {
+    const { session, http } = await freshModules()
+    fetchMock
+      .mockResolvedValueOnce(signedIn())
+      .mockResolvedValueOnce(unauthorized('INVALID_ACCESS_TOKEN'))
+      .mockResolvedValueOnce(signedIn())
+      .mockResolvedValueOnce(jsonResponse(201, { id: 1 }))
+    await session.signIn(credentials)
+
+    const bid = await http('/api/v1/auctions/5/bids', { method: 'POST', body: '{"amount":100}', headers: { 'Idempotency-Key': 'k-1' } })
+
+    expect(bid).toEqual({ id: 1 })
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/v1/auth/login',
+      '/api/v1/auctions/5/bids',
+      '/api/v1/auth/refresh',
+      '/api/v1/auctions/5/bids',
+    ])
+    expect(headersOf(fetchMock.mock.calls[3])['Idempotency-Key']).toBe('k-1')
+  })
+
+  it('gives up when the retry is refused too', async () => {
+    const { session, http } = await freshModules()
+    fetchMock
+      .mockResolvedValueOnce(signedIn())
+      .mockResolvedValueOnce(unauthorized('INVALID_ACCESS_TOKEN'))
+      .mockResolvedValueOnce(signedIn())
+      .mockResolvedValueOnce(unauthorized('INVALID_ACCESS_TOKEN'))
+    await session.signIn(credentials)
+
+    await expect(http('/api/v1/me/bids')).rejects.toMatchObject({ status: 401 })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('signs out when the session cannot be renewed', async () => {
+    const { session, http } = await freshModules()
+    fetchMock
+      .mockResolvedValueOnce(signedIn())
+      .mockResolvedValueOnce(unauthorized('INVALID_ACCESS_TOKEN'))
+      .mockResolvedValueOnce(unauthorized('INVALID_REFRESH_TOKEN'))
+    await session.signIn(credentials)
+
+    await expect(http('/api/v1/me/bids')).rejects.toMatchObject({ code: 'INVALID_ACCESS_TOKEN' })
+    expect(session.getAuthState().status).toBe('signedOut')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not try to renew when no token was sent', async () => {
+    const { http } = await freshModules()
+    fetchMock.mockResolvedValueOnce(unauthorized('UNAUTHENTICATED'))
+
+    await expect(http('/api/v1/me/bids')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('signs out locally even if the server cannot be reached', async () => {
     const { session } = await freshModules()
     fetchMock.mockResolvedValueOnce(signedIn()).mockRejectedValueOnce(new TypeError('Failed to fetch'))

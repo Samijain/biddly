@@ -12,12 +12,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 import com.biddly.TestcontainersConfiguration;
+import com.biddly.auth.AccessTokens;
+import com.biddly.auth.JwtService;
 import com.biddly.bid.BidRepository;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
@@ -40,6 +43,9 @@ class AuctionApiIntegrationTest {
 
     @Autowired
     BidRepository bidRepository;
+
+    @Autowired
+    JwtService jwtService;
 
     private Auction draft;
 
@@ -80,10 +86,11 @@ class AuctionApiIntegrationTest {
     void rejectsPricesWithPaise() {
         var start = Instant.now().plus(1, ChronoUnit.HOURS);
         var body = """
-                {"sellerId": %d, "title": "Brass lamp", "startingPrice": 100.50, "minimumIncrement": 10.25,
-                 "startTime": "%s", "endTime": "%s"}""".formatted(draft.getSeller().getId(), start, start.plus(1, ChronoUnit.DAYS));
+                {"title": "Brass lamp", "startingPrice": 100.50, "minimumIncrement": 10.25,
+                 "startTime": "%s", "endTime": "%s"}""".formatted(start, start.plus(1, ChronoUnit.DAYS));
 
-        var result = mvc.post().uri("/api/v1/auctions").contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+        var result = mvc.post().uri("/api/v1/auctions").header(HttpHeaders.AUTHORIZATION, AccessTokens.bearer(jwtService, draft.getSeller()))
+                .contentType(MediaType.APPLICATION_JSON).content(body).exchange();
 
         assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(result).bodyJson().extractingPath("$.fieldErrors.startingPrice").isEqualTo("must be in whole rupees");

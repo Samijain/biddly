@@ -17,7 +17,7 @@ Ask for a hint whenever you are stuck, and ask for a code review when you are fi
 | 10 | Idempotent bids: a retry never places a second bid (`BidService.placeBid`) | Spring Boot / JPA / PostgreSQL | ✅ Done (2026-11-13): 93/93 backend tests, six simultaneous copies give one bid |
 | 11a | Register with email and password (`AuthService.register`) | Spring Boot / Spring Security | ✅ Done (2026-11-23): 114/114 backend tests, including four simultaneous sign-ups for one email |
 | 11b | Sign in, JWT access token, refresh cookie, sign out (`AuthService.login`, `SessionService.refresh`, `SessionService.logout`) | Spring Boot / Spring Security | ✅ Done (2026-11-24): 142/142 backend tests, including a reused refresh token ending every session |
-| 11c | Protect the API: the signed-in user acts, ownership (R1), "My bids" | Spring Boot / Spring Security / React | ⏳ Planned |
+| 11c | Protect the API: ownership (R1) in `AuctionService`, "My bids" (`BidService.listMyBids`) | Spring Boot / Spring Security / JPA | ✅ Done (2026-11-24): 166/166 backend tests, including an owner check that doesn't depend on which id is bigger |
 | 11d | Sign in with Google (verify Google's ID token) | Spring Boot / OpenID Connect / React | ⏳ Planned |
 | 11e | Seller approval: request, admin approves, only approved sellers create auctions | Spring Boot / Spring Security / React | ⏳ Planned |
 
@@ -588,8 +588,8 @@ Each part gets a full brief, starter code and disabled tests when it starts, lik
 
 ### 11c - Protect the API
 
-- **You build:** write endpoints need a valid JWT (`401` otherwise, R29). `sellerId` and `bidderId` leave the request bodies; the service takes the signed-in user instead. Only the owner may edit, publish or cancel (`403`, R1). Add **"My bids"** (US-24).
-- **I prepare:** the JWT check in the Spring Security filter chain, JSON `401` and `403` answers in the usual `ApiError` shape, the frontend's automatic refresh-and-retry on `401`, protected routes (US-31), and the "Bid as" picker removed.
+- **You build:** only the owner may edit, publish or cancel (`403`, R1). Add **"My bids"** (US-24).
+- **I prepare:** deny-by-default URL rules (`401` without a valid JWT, R29), JSON `401` and `403` answers in the usual `ApiError` shape, `sellerId` and `bidderId` removed from the request bodies (the controllers pass the signed-in user's id), the frontend's automatic refresh-and-retry on `401`, protected routes (US-31), and the "Bid as" picker removed. Full brief: [Challenge 11c](#challenge-11c---protect-the-api-spring-boot--spring-security) below.
 - **You learn:** the Spring Security filter chain, `SecurityContext` and `@AuthenticationPrincipal`; `401` vs `403`; why trusting ids from the client is the classic "IDOR" bug.
 
 ### 11d - Sign in with Google
@@ -783,3 +783,93 @@ Hint 2
 Hint 3
 
 If `aReusedRefreshTokenEndsTheWholeSession` gets a `200` for the newest token, your `revokeAllForUser` ran but was rolled back by the 401 you threw afterwards. Tell `@Transactional` which exception should not undo the work: `noRollbackFor = UnauthorizedException.class`.
+
+---
+
+## Challenge 11c - Protect the API (Spring Boot / Spring Security)
+
+**Why:** after 11b people can sign in, but the API doesn't care. Anyone could publish, edit or cancel anyone's auction by sending the request with someone else's auction id. That's the classic **IDOR** bug (insecure direct object reference): the server checks *who* you are but not *whether this thing is yours*. And the "My bids" page needs the server to know whose bids to list.
+
+**Files:**
+
+- `backend/src/main/java/com/biddly/auction/AuctionService.java`: `updateAuction`, `publishAuction` and `cancelAuction` now get a `userId`. Their Javadoc has a new `CHALLENGE 11c` step.
+- `backend/src/main/java/com/biddly/bid/BidService.java`, method `listMyBids`, plus a new query in `BidRepository`.
+
+**Ready for you (don't change unless you want to):**
+
+- **Deny by default (R29)** in `SecurityConfig`. Without a valid access token, only these work: `GET` on auctions, bids and categories, `/api/v1/auth/**` (except `/me`), and the health check. Everything else gets `401`, including endpoints nobody has written yet.
+- `JsonSecurityErrors`: the filter chain's `401` and `403` in the usual `ApiError` shape:
+  - no token: `UNAUTHENTICATED`, "Please sign in first.";
+  - a bad or expired token: `INVALID_ACCESS_TOKEN`, with `WWW-Authenticate: Bearer error="invalid_token"`;
+  - a URL rule says no: `FORBIDDEN` (for 11e's admin pages).
+  `GlobalExceptionHandler` can't do this, because the filter chain refuses the request before any controller runs.
+- `auth/CurrentUser.id(jwt)`: the token's `sub` claim as a `Long`. Controllers take `@AuthenticationPrincipal Jwt jwt` and pass `CurrentUser.id(jwt)` to the service.
+- **`sellerId` and `bidderId` are gone** from `CreateAuctionRequest` and `PlaceBidRequest`. `createAuction` and `placeBid` take the signed-in user's id instead. A body that still sends one is ignored.
+- `CorsConfig` is now a `CorsConfigurationSource` bean, so Spring Security answers the browser's preflight `OPTIONS` before it asks for a token.
+- **"My bids":** `GET /api/v1/me/bids` (`MyBidsController`) and `MyBidResponse(auctionId, title, status, endTime, currentPrice, myHighestBid, myLastBidAt, leading)`. `listMyBids` throws `UnsupportedOperationException` (`501`) until you write it.
+- **Tests:** `AccessTokens.bearer(jwtService, user)` signs a real token for a test user. Every existing test that writes now sends one. `ApiSecurityIntegrationTest` has 12 enabled tests: browsing is public; writes need a token; forged and expired tokens are refused; the preflight works; the seller and bidder come from the token whatever the body says.
+- **Frontend:**
+  - When the server refuses the access token, `lib/http.ts` refreshes the session and sends the request once more. A retried bid carries the same `Idempotency-Key`. 4 new tests.
+  - `RequireAuth` guards `/auctions/new`, `/auctions/:id/edit` and `/me/bids` (US-31). Signed-out visitors go to sign-in and come back afterwards.
+  - The "Bid as" picker is gone. Signed out, the panel says **Sign in to bid**; on your own auction, it says you can't bid.
+  - Seller actions appear only for the seller.
+  - A **My bids** page and header link. Until you implement it, the page says it's one of your challenges.
+
+**Tests:** remove `@Disabled("CHALLENGE 11c ...")` from:
+
+- `AuctionServiceTest.Ownership` (6 unit tests): someone else can't publish, cancel or edit, and nothing changes. Ownership is checked **before** the time-window and status rules. An unknown auction is still `404`.
+- `ApiSecurityIntegrationTest` (2 tests over HTTP): Meera can't publish, edit or cancel Asha's draft.
+- `MyBidsIntegrationTest` (5 tests, real bids through the API): one entry per auction with my highest bid; sorted by **my** latest bid, not the auction's; only my bids; empty for someone who never bid; finished auctions keep their status.
+
+**Run:** `cd backend; .\mvnw.cmd test -Dtest="AuctionServiceTest,ApiSecurityIntegrationTest,MyBidsIntegrationTest"`, then the full suite.
+
+**Try it:** restart the backend, sign in as `rohan@biddly.dev` (`biddly-demo`) and open one of Asha's drafts. There are no seller buttons. Send the request anyway, from the browser console:
+
+```js
+// Before your fix: 200 and Rohan just published Asha's auction. After: 403 NOT_AUCTION_OWNER.
+// Copy the access token from the /login or /refresh response in the Network tab.
+await fetch('/api/v1/auctions/1/publish', { method: 'POST', headers: { Authorization: 'Bearer <paste token>' } }).then(r => r.json())
+```
+
+Then bid on a few live auctions as Rohan and Meera, and open **My bids** for each.
+
+### Acceptance criteria
+
+- **Ownership (R1):** only the auction's seller may edit, publish or cancel it. Anyone else gets `403 NOT_AUCTION_OWNER`, and nothing changes.
+- **Order:** an unknown auction is `404` for everyone. Ownership comes next, before every `422` rule. Someone else's cancelled auction is `403`, not `AUCTION_NOT_DRAFT`.
+- **My bids (US-24):**
+  - one entry per auction I've bid on, whatever its status;
+  - `myHighestBid` is my highest bid on it, and `myLastBidAt` is when I last bid on it;
+  - `leading` is true when I'm the auction's leading bidder;
+  - newest `myLastBidAt` first;
+  - nobody else's bids count, and no bids at all is `[]`.
+- The 152 tests that already pass keep passing.
+
+### Learn first
+
+- **Section 5 of the [authentication primer](learning/authentication-primer.md)** (Spring Security) again, and sections 6 and 12 of [authentication.md](authentication.md).
+- **Authentication vs authorization:** the filter chain answers "who are you?" (`401`). Your service answers "may you touch *this* auction?" (`403`). Why can't the URL rules in `SecurityConfig` answer the second question?
+- **Lazy proxies:** `auction.getSeller()` is a Hibernate proxy. Does `getSeller().getId()` run a SQL query? Turn on `show-sql` and find out.
+- **JPQL aggregates:** `max(...)`, `group by`, and `select new com.biddly...MyBidResponse(...)` (a constructor expression). Or Spring Data's interface projections.
+- **N+1 again (Milestone 2):** how many SQL statements does your `listMyBids` run for a user with 20 auctions?
+
+### Questions to answer in your PR description
+
+1. Before this challenge, what could someone do with `curl` and an auction id? Name the bug class, and explain why a check in the React app wouldn't have fixed it.
+2. `401` vs `403`: which one does each of these get, and why? (a) no token, (b) an expired token, (c) Rohan publishing Asha's draft, (d) Rohan bidding on his own auction.
+3. Why "deny by default" (`anyRequest().authenticated()`) rather than listing the endpoints that need a token? What happens to an endpoint you add next month in each design?
+4. Why does the ownership check come after the `404` but before the time-window and status rules? What could someone learn from the order, if it were the other way round?
+5. The frontend retries a request after a `401`. Why is that safe for a bid, but would it be safe for a "transfer money" endpoint with no idempotency key? And why must it retry only **once**?
+6. `GET /api/v1/auctions?status=DRAFT` is still public. Whose drafts does it show, and what would you change?
+
+Hint 1
+
+The ownership check is the same three lines in all three methods, so write a small private helper next to `findCategory`: `if (!auction.getSeller().getId().equals(userId)) throw new ForbiddenException("NOT_AUCTION_OWNER", "...")`. Compare `Long`s with `equals`, not `==`. Why?
+
+Hint 2
+
+For `listMyBids`, one JPQL query can do the whole job: start `from Bid b join b.auction a where b.bidder.id = :bidderId`, `group by` the auction's columns, and take `max(b.amount)` and `max(b.placedAt)`. For `leading`, compare the auction's leading bidder with `:bidderId`, using `case when ... then true else false end`.
+
+Hint 3
+
+If entries go missing, check how you reach `a.leadingBidder`. A path like `a.leadingBidder.id` in `select` or `group by` makes Hibernate add an **inner** join, which silently drops rows where it's `null`. `left join a.leadingBidder lb` and then `lb.id` doesn't.

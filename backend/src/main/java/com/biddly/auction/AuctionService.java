@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import com.biddly.category.Category;
+import com.biddly.common.ForbiddenException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,17 +61,17 @@ public class AuctionService {
      *   1. startTime must not be in the past              -> BusinessRuleException("START_TIME_IN_PAST", ...)
      *   2. endTime must be after startTime                -> BusinessRuleException("INVALID_TIME_WINDOW", ...)
      *      and the auction must last 10 minutes to 120 days -> AUCTION_TOO_SHORT, AUCTION_TOO_LONG
-     *   3. the seller must exist                          -> ResourceNotFoundException("User", sellerId)
+     *   3. the seller (the signed-in user) must exist     -> ResourceNotFoundException("User", sellerId)
      *   4. if categoryId is given, the category must exist -> ResourceNotFoundException("Category", categoryId)
      *   5. save a new DRAFT auction and return it as an AuctionResponse
      */
     @Transactional
-    public AuctionResponse createAuction(CreateAuctionRequest request) {
+    public AuctionResponse createAuction(CreateAuctionRequest request, Long sellerId) {
         var now = clock.instant();
         validateTimeWindow(request.startTime(), request.endTime(), now);
         var category = findCategory(request.categoryId());
-        var seller = userRepository.findById(request.sellerId())
-                .orElseThrow(() -> new ResourceNotFoundException("User", request.sellerId()));
+        var seller = userRepository.findById(sellerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", sellerId));
         var auction = auctionRepository.save(
             new Auction(seller, category, request.title(), request.description(), request.coverImageUrl(), request.startingPrice(), request.minimumIncrement(), request.startTime(), request.endTime()));
         return auctionMapper.toResponse(auction, now);
@@ -79,13 +80,16 @@ public class AuctionService {
     /**
      * Publishes an auction (rules R15, R16 live on {@link Auction#publish}).
      *   1. load it with auctionRepository.findById(id); unknown id -> ResourceNotFoundException("Auction", id)
+     *   CHALLENGE 11c: only its seller may publish it (R1)  -> ForbiddenException("NOT_AUCTION_OWNER", ...)
      *   2. let the entity apply the rules: auction.publish(now)
      *   3. return the auction as an AuctionResponse
      */
     @Transactional
-    public AuctionResponse publishAuction(Long id) {
+    public AuctionResponse publishAuction(Long id, Long userId) {
         Auction auction = auctionRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Auction", id));
         Instant clockNow = clock.instant();
+        if(auction.getSeller().getId().compareTo(userId) != 0)
+            throw new ForbiddenException("NOT_AUCTION_OWNER","Only its seller may publish the auction");
         auction.publish(clockNow);
         return auctionMapper.toResponse(auction, clockNow);
     }
@@ -93,12 +97,15 @@ public class AuctionService {
     /**
      * Cancels an auction (rule R17 lives on {@link Auction#cancel}).
      *   1. load it with auctionRepository.findById(id); unknown id -> ResourceNotFoundException("Auction", id)
+     *   CHALLENGE 11c: only its seller may cancel it (R1)   -> ForbiddenException("NOT_AUCTION_OWNER", ...)
      *   2. let the entity apply the rules: auction.cancel()
      *   3. return the auction as an AuctionResponse
      */
     @Transactional
-    public AuctionResponse cancelAuction(Long id) {
+    public AuctionResponse cancelAuction(Long id, Long userId) {
         Auction auction= auctionRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Auction", id));
+        if(auction.getSeller().getId().compareTo(userId) != 0)
+            throw new ForbiddenException("NOT_AUCTION_OWNER","Only its seller may cancel the auction");
         auction.cancel();
         return auctionMapper.toResponse(auction, clock.instant());
     }
@@ -106,6 +113,7 @@ public class AuctionService {
     /**
      * Replaces the details of a draft (rules R14, R18; the status rule lives on {@link Auction#updateDetails}).
      *   1. load it with auctionRepository.findById(id); unknown id -> ResourceNotFoundException("Auction", id)
+     *   CHALLENGE 11c: only its seller may edit it (R1)     -> ForbiddenException("NOT_AUCTION_OWNER", ...)
      *   2. the same time-window rules as createAuction (R14, R24): START_TIME_IN_PAST, INVALID_TIME_WINDOW,
      *      AUCTION_TOO_SHORT, AUCTION_TOO_LONG
      *   3. if categoryId is given, the category must exist -> ResourceNotFoundException("Category", categoryId)
@@ -113,8 +121,11 @@ public class AuctionService {
      *   5. return the auction as an AuctionResponse
      */
     @Transactional
-    public AuctionResponse updateAuction(Long id, UpdateAuctionRequest request) {
+    public AuctionResponse updateAuction(Long id, UpdateAuctionRequest request, Long userId) {
         Auction auction = auctionRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Auction", id));
+
+        if(auction.getSeller().getId().compareTo(userId) != 0)
+            throw new ForbiddenException("NOT_AUCTION_OWNER","Only its seller may edit the auction");
 
         var now = clock.instant();
         validateTimeWindow(request.startTime(), request.endTime(), now);

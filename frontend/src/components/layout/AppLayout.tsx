@@ -18,6 +18,7 @@ const navItems = [
   { to: '/', label: 'Home', end: true },
   { to: '/auctions', label: 'Live auctions', end: false },
 ]
+const signedInNavItems = [...navItems, { to: '/me/bids', label: 'My bids', end: false }]
 
 /** Nothing while the session is being restored, so the header doesn't flash "Sign in" for a signed-in user. */
 function AccountActions() {
@@ -50,6 +51,8 @@ function AccountActions() {
 }
 
 export function AppLayout() {
+  const { account } = useAuth()
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
       <AppBar
@@ -66,7 +69,7 @@ export function AppLayout() {
           <Toolbar disableGutters sx={{ gap: 3 }}>
             <BrandLogo />
             <Stack direction="row" spacing={0.5} component="nav" sx={{ display: { xs: 'none', sm: 'flex' } }}>
-              {navItems.map((item) => (
+              {(account ? signedInNavItems : navItems).map((item) => (
                 <Button
                   key={item.to}
                   component={NavLink}

@@ -59,8 +59,11 @@ As a bidder, I want to be told when I've been outbid.
 **US-23 Win an auction** (M7)
 As a bidder, I want to know when I've won and see it in "My wins".
 
-**US-24 My bids** (moved to M5: needs the signed-in user)
+**US-24 My bids** (moved to M5: needs the signed-in user; ✅ Challenge 11c)
 As a bidder, I want a list of auctions I've bid on, showing whether I'm currently winning, so that I can follow them in one place.
+- AC ✅: one entry per auction I've bid on, whatever its status, with my highest bid, the current price and whether I'm leading.
+- AC ✅: the auction I bid on most recently comes first. Only my own bids count.
+- AC ✅: the page and its header link are only for signed-in users.
 
 **US-25 Watch an auction** (M7)
 As a bidder, I want to save auctions to a watchlist so that I can come back before they end.
@@ -73,9 +76,10 @@ As a visitor, I want to create an account with my email and a password so that I
 - AC ✅ (Challenge 11b): A wrong email and a wrong password get the same message, so nobody can test which emails have accounts (R28).
 - AC ✅ (Challenge 11b): I stay signed in after a page refresh (refresh cookie). Signing out ends the session on the server too.
 
-**US-31 Protected pages redirect to sign-in** (M5, Challenge 11c)
-- AC: Creating, editing, publishing and cancelling auctions, and bidding, need a signed-in user. The seller and the bidder come from the token, never from the request body (R29).
-- AC: Only the owner can edit, publish or cancel an auction (R1).
+**US-31 Protected pages redirect to sign-in** (M5, ✅ Challenge 11c)
+- AC ✅ (11c starter): Creating, editing, publishing and cancelling auctions, and bidding, need a signed-in user. The seller and the bidder come from the token, never from the request body (R29).
+- AC ✅ (11c starter): The create, edit and My bids pages send a signed-out visitor to sign-in, then back. Signed out, the bid panel says "Sign in to bid".
+- AC ✅ (Challenge 11c): Only the owner can edit, publish or cancel an auction (R1). Only the owner sees the seller buttons.
 
 **US-32 Sign in with Google** (M5, Challenge 11d)
 As a visitor, I want to sign up or sign in with my Google account so that I don't need another password.

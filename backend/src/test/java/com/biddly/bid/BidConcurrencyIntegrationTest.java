@@ -26,6 +26,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -35,6 +36,8 @@ import com.biddly.TestcontainersConfiguration;
 import com.biddly.auction.Auction;
 import com.biddly.auction.AuctionRepository;
 import com.biddly.auction.AuctionStatus;
+import com.biddly.auth.AccessTokens;
+import com.biddly.auth.JwtService;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
 
@@ -99,6 +102,9 @@ class BidConcurrencyIntegrationTest {
 
     @Autowired
     UserRepository userRepository;
+
+    @Autowired
+    JwtService jwtService;
 
     private Auction auction;
     private List<User> bidders;
@@ -168,11 +174,13 @@ class BidConcurrencyIntegrationTest {
         try (var pool = Executors.newFixedThreadPool(BIDDERS)) {
             List<Future<Outcome>> futures = new ArrayList<>();
             for (int i = 0; i < BIDDERS; i++) {
-                var body = Map.of("bidderId", bidders.get(i).getId(), "amount", amountFor.apply(i));
+                var body = Map.of("amount", amountFor.apply(i));
+                var token = AccessTokens.bearer(jwtService, bidders.get(i));
                 futures.add(pool.submit(() -> {
                     startingGun.await();
                     return client.post()
                             .uri("/api/v1/auctions/{id}/bids", auction.getId())
+                            .header(HttpHeaders.AUTHORIZATION, token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .body(body)
                             .exchange((request, response) -> new Outcome(response.getStatusCode().value(), response.bodyTo(String.class)));

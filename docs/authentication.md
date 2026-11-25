@@ -3,9 +3,11 @@
 How Biddly knows **who you are** (authentication) and **what you may do** (authorization), end to end.
 This describes the code as it is, not the plan. Update it whenever a challenge changes the flow (see [Keeping this file up to date](#keeping-this-file-up-to-date)).
 
-**Current state (Challenge 11b, 2026-11-24):**
+**Current state (Challenge 11c done, 2026-11-24):**
 - People can register, sign in, stay signed in and sign out.
-- Only `GET /api/v1/auth/me` actually requires a signed-in user. Every other endpoint is still open, and the "Bid as" picker still decides who bids. Challenge 11c changes that.
+- **Deny by default:** without a valid access token, only browsing (`GET` auctions, bids, categories), the auth endpoints and the health check work. Every other request gets `401`.
+- The seller and the bidder are the signed-in user (the token's `sub`), never ids from the request body.
+- Only an auction's seller may edit, publish or cancel it (`403 NOT_AUCTION_OWNER`). "My bids" lists only your own bids.
 
 For the *why* behind these ideas, read the [authentication primer](learning/authentication-primer.md) first.
 
@@ -212,17 +214,26 @@ Google's ID tokens (Challenge 11d) use **RS256** instead, which is asymmetric: G
 
 ## 6. Every request with an access token
 
-This is how `GET /api/v1/auth/me` works today, and how every protected endpoint will work after 11c.
+Every request goes through the same filter chain. The URL rules in `SecurityConfig` decide which requests need a token:
+
+| Without a token | Rule |
+|---|---|
+| `GET /api/v1/auctions/**`, `GET /api/v1/categories/**` | Public: browsing, including the bid history |
+| `/api/v1/auth/**` except `/me` | Public: register, login, refresh, logout use the cookie or nothing |
+| `/actuator/health/**`, `/actuator/info`, `/error` | Public |
+| **Anything else** (create, edit, publish, cancel, bid, `/me`, `/me/bids`, and any endpoint added later) | `401`: `anyRequest().authenticated()` |
 
 ```mermaid
 flowchart TD
-    R["Request arrives"] --> H{"Authorization: Bearer header?"}
-    H -- no --> P{"Endpoint needs authentication?<br/>today: only /api/v1/auth/me"}
-    P -- no --> C["Controller runs, anonymous"]
-    P -- yes --> E401["401 from ExceptionTranslationFilter<br/>controller never runs"]
+    R["Request arrives"] --> CO{"CORS preflight OPTIONS?"}
+    CO -- yes --> CA["CorsFilter answers, no token needed"]
+    CO -- no --> H{"Authorization: Bearer header?"}
+    H -- no --> P{"Public URL?<br/>see the table above"}
+    P -- yes --> C["Controller runs, anonymous"]
+    P -- no --> E401["401 UNAUTHENTICATED<br/>JsonSecurityErrors, controller never runs"]
     H -- yes --> D["NimbusJwtDecoder"]
     D --> S{"HS256 signature valid with JWT_SECRET?"}
-    S -- no --> B401["401 invalid_token<br/>WWW-Authenticate header"]
+    S -- no --> B401["401 INVALID_ACCESS_TOKEN<br/>WWW-Authenticate: Bearer error=invalid_token"]
     S -- yes --> X{"exp in the future?<br/>60 s clock skew allowed"}
     X -- no --> B401
     X -- yes --> I{"iss equals biddly?"}
@@ -237,7 +248,34 @@ flowchart TD
 - The filter checks a Bearer header on **every** endpoint, even open ones. An expired token sent to `/refresh` would get a 401 before `refresh` ever ran.
 - That's why the frontend sends auth requests with `anonymous: true` (`lib/http.ts`), so no `Authorization` header goes with them.
 
-**Today's 401s from the filter are not in our `ApiError` JSON shape.** `GlobalExceptionHandler` never sees them, because they happen before any controller. 11c adds a JSON entry point.
+**The filter's 401s and 403s use our `ApiError` JSON shape** through `configuration/JsonSecurityErrors`, which is both the `AuthenticationEntryPoint` (401) and the `AccessDeniedHandler` (403). `GlobalExceptionHandler` can't do it: the filter refuses the request before any controller runs.
+
+| Situation | Status | `code` |
+|---|---|---|
+| No token on a protected URL | `401` | `UNAUTHENTICATED` |
+| Bad signature, expired, wrong issuer, not a JWT | `401` | `INVALID_ACCESS_TOKEN` |
+| A URL rule refuses a signed-in user (11e's admin pages) | `403` | `FORBIDDEN` |
+
+### 6.1 Who is calling: the seller and the bidder come from the token
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as Filter chain
+    participant C as AuctionController / BidController
+    participant S as Service
+
+    B->>F: POST /api/v1/auctions/5/bids, Bearer token, body {"amount": 1200}
+    F->>F: verify the token, put the Jwt in the SecurityContext
+    F->>C: @AuthenticationPrincipal Jwt jwt
+    C->>S: placeBid(5, request, CurrentUser.id(jwt), key)
+    Note over S: sub from the signed token is the bidder.<br/>A bidderId in the body is ignored: the DTO has no such field.
+```
+
+- `auth/CurrentUser.id(jwt)` is `Long.valueOf(jwt.getSubject())`. The `sub` claim can't be changed without breaking the signature.
+- `createAuction(request, sellerId)`, `updateAuction(id, request, userId)`, `publishAuction(id, userId)`, `cancelAuction(id, userId)` and `placeBid(auctionId, request, bidderId, key)` all get the caller this way.
+- **Ownership (R1):** update, publish and cancel compare the auction's seller id with `userId`. Someone else gets `403 NOT_AUCTION_OWNER`, checked after the `404` and before every `422` rule, so a stranger learns nothing about the auction's state.
+- **Why not in `SecurityConfig`?** A URL rule only sees the path and the token. Whether auction 5 belongs to user 7 needs the database, so it belongs in the service.
 
 ---
 
@@ -374,7 +412,45 @@ sequenceDiagram
 
 `lib/http.ts` adds `Authorization: Bearer <token>` to every request **except** those marked `anonymous` (register, login, refresh and logout).
 
-### 9.3 Sign-out
+### 9.3 When the server refuses the token
+
+The timer normally refreshes before the token expires. But a laptop that slept for an hour wakes up with an expired token, and the first request gets `401`. `lib/http.ts` then refreshes once and sends the same request again:
+
+```mermaid
+sequenceDiagram
+    participant H as http.ts
+    participant S as session.ts
+    participant API as Backend
+
+    H->>API: POST /auctions/5/bids, old token, Idempotency-Key k-1
+    API-->>H: 401 INVALID_ACCESS_TOKEN
+    H->>S: renewAccessToken(), single-flight refreshSession()
+    S->>API: POST /auth/refresh, the cookie goes by itself
+    alt refresh works
+        API-->>S: new access token
+        H->>API: the same request again, new token, same Idempotency-Key k-1
+        API-->>H: 201, or the bid already placed with k-1
+    else refresh fails
+        S->>S: status signedOut
+        H-->>H: throw the original 401
+    end
+```
+
+- **Only once:** a second 401 is thrown as it is, so a broken session can't loop.
+- **Only if a token was sent:** a signed-out user's 401 means "sign in first", not "refresh".
+- **Bids are safe to retry** because the retry carries the same `Idempotency-Key` (R23).
+- `session.ts` registers the renewer through `lib/accessToken.ts`, because `session.ts` already imports `http.ts` and they can't import each other.
+
+### 9.4 Protected pages
+
+`features/auth/components/RequireAuth.tsx` wraps `/auctions/new`, `/auctions/:id/edit` and `/me/bids` (US-31):
+- while the session is being restored: a spinner, so a signed-in user isn't bounced to sign-in;
+- signed out: redirect to `/sign-in` with `state.from`, and the sign-in page goes back there afterwards;
+- signed in: the page.
+
+The bid panel says **Sign in to bid** when signed out, and seller buttons show only for the seller. All of this is for a nicer UI, not security: the API refuses the same requests without a token, and (after 11c) from the wrong user.
+
+### 9.5 Sign-out
 
 ```mermaid
 sequenceDiagram
@@ -405,7 +481,8 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Sign-in **timing**: an unknown email answers in about 1 ms, a wrong password in about 100 ms | Sign-up already leaks the same thing | Run `matches` against a dummy hash when no user is found |
 | Two **tabs** refreshing at the same moment look like theft, and both are signed out | Rare (it can happen after a laptop wakes up) | A short grace period after rotation, or tabs taking turns with the Web Locks API |
 | An access token can't be cancelled before it expires | Short lifetime (15 minutes) | A deny list, at the cost of a lookup on every request |
-| 401s from the security filter aren't in the `ApiError` JSON shape | Only `/me` is protected so far | Challenge 11c: a JSON `AuthenticationEntryPoint` |
+| `GET /api/v1/auctions?status=DRAFT` lists everyone's drafts, to anyone | Browsing is public, and drafts hold nothing secret yet | Show drafts only to their seller, for example `GET /api/v1/me/auctions` |
+| Production must set `SPRING_PROFILES_ACTIVE` | `spring.profiles.default: dev` is convenient locally | Without a profile the dev key would sign tokens, so the deployment must set one |
 
 ---
 
@@ -418,6 +495,9 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Injected script (XSS) steals a long-lived token | The refresh token is `HttpOnly`. The access token lives in memory only and dies within 15 minutes |
 | Another site makes the browser call Biddly (CSRF) | `SameSite=Strict` on the cookie; every other endpoint uses a header that browsers never add by themselves |
 | A user edits their JWT to become someone else | The HS256 signature fails, so 401 |
+| A client says "I am user 1" in the request body | There's no `sellerId` or `bidderId` field; the id comes from the token's `sub` |
+| Changing someone else's auction by its id (IDOR) | The service compares the auction's seller with the caller, `403 NOT_AUCTION_OWNER` |
+| A new endpoint forgotten in the security rules | Deny by default: `anyRequest().authenticated()` |
 | An old token is replayed after rotation | Reuse detection ends every session of that user |
 | Guessing which emails have accounts at sign-in | One message for every failure (but see the timing trade-off) |
 | Passwords in logs | `RegisterRequest` and `LoginRequest` hide the password in `toString()`; `IssuedSession` hides its tokens |
@@ -430,8 +510,10 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Rule | Today | Comes in |
 |---|---|---|
 | Must be signed in to see your account | ✅ `/api/v1/auth/me` needs a valid token | 11b |
-| Must be signed in to create, edit, publish or cancel auctions, or to bid (R29) | ❌ Open. The request body says who the seller or bidder is | 11c |
-| Only the owner may edit, publish or cancel an auction (R1) | ❌ Not checked against the token | 11c |
+| Must be signed in to create, edit, publish or cancel auctions, or to bid (R29) | ✅ Deny by default; the seller and the bidder come from the token | 11c |
+| Only the owner may edit, publish or cancel an auction (R1) | ✅ `403 NOT_AUCTION_OWNER` from `AuctionService` | 11c |
+| "My bids" shows only your own bids (US-24) | ✅ `GET /api/v1/me/bids`, one JPQL query filtered by the token's user | 11c |
+| Can't bid on your own auction (R3) | ✅ `Auction.acceptBid`, now with the real signed-in bidder | Challenge 7 |
 | Roles `USER` and `ADMIN` | Stored in `users.role` and put in the JWT's `role` claim, but **not enforced** anywhere yet | 11e |
 | Only approved sellers create auctions (R32) | ❌ | 11e |
 | A suspended account can't sign in | ✅ `403 ACCOUNT_SUSPENDED` | 11b |
@@ -447,12 +529,18 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Concern | Backend | Frontend |
 |---|---|---|
 | Security rules, BCrypt bean | `configuration/SecurityConfig.java` | - |
+| JSON 401 and 403 from the filter | `configuration/JsonSecurityErrors.java` | - |
+| CORS (also for preflights) | `configuration/CorsConfig.java` | - |
+| The caller's id | `auth/CurrentUser.java` | - |
+| Ownership (R1), "My bids" | `auction/AuctionService.java`, `bid/BidService.java`, `bid/MyBidsController.java` | `pages/MyBidsPage.tsx` |
+| Protected pages | - | `features/auth/components/RequireAuth.tsx`, `app/router.tsx` |
 | JWT key, encoder and decoder | `configuration/JwtConfig.java` | - |
 | Creating access tokens | `auth/JwtService.java` | - |
 | Register and sign-in rules | `auth/AuthService.java` | `pages/RegisterPage.tsx`, `pages/SignInPage.tsx` |
 | Sessions: issue, refresh, logout | `auth/SessionService.java`, `auth/RefreshToken.java`, `auth/RefreshTokenRepository.java`, `auth/TokenHasher.java` | `features/auth/session.ts` |
 | Endpoints and the cookie | `auth/AuthController.java` | `features/auth/api.ts` |
-| Sending the token | - | `lib/http.ts`, `lib/accessToken.ts` |
+| Sending the token, refresh-and-retry on 401 | - | `lib/http.ts`, `lib/accessToken.ts` |
+| Test tokens | `test/.../auth/AccessTokens.java` | - |
 | Who is signed in | `@AuthenticationPrincipal Jwt` | `useAuth()` in `features/auth/hooks.ts` |
 | Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql` | - |
 | Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`) | `vite.config.ts` proxy |
@@ -463,7 +551,6 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 
 When a challenge changes authentication or authorization, update this file in the same change:
 
-- **11c:** add the protected endpoints and the JSON 401/403 entry point to section 6 and section 12. Show the seller and bidder coming from `sub`, and the ownership check (R1).
 - **11d:** add a "Sign in with Google" sequence diagram:
   - the ID token checks (RS256 with Google's JWKS keys, `iss`, `aud`, `exp`, `email_verified`);
   - matching on `sub`;
@@ -476,3 +563,5 @@ Then change the "Current state" line at the top.
 | Date | Change |
 |---|---|
 | 2026-11-24 | First version: registration (11a) and sign-in, tokens and sign-out (11b) |
+| 2026-11-24 | 11c set up: deny by default, JSON 401/403, identity from `sub`, refresh-and-retry, protected pages |
+| 2026-11-24 | 11c done: ownership (R1) and "My bids" |
