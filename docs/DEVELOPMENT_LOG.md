@@ -1191,6 +1191,14 @@ You implemented `GoogleTokenVerifier.verify` (R30) and `GoogleSignInService.sign
 
 **Also:** I removed unused imports from both files (`List`, `Map` and `Objects`; `Optional`), with no logic change. I also removed the `@Disabled` markers once each part passed.
 
-**Review questions:** not answered yet. They're in the Challenge 11d brief; I'll grade them when you send them.
+**Review answers** (average about 3/10). The full model answers are in the chat.
+- Q1 (6): right that OpenID Connect gives the ID token and an access token is for Google's APIs. Missing why it matters: an access token isn't issued *for Biddly*, so any app the user ever granted access to could replay theirs here and sign in as them. Only an ID token's `aud` says which app it's for.
+- Q2 (2): `sub` isn't secret and isn't configured anywhere; the client ID and origins are. Getting a real token with `aud` = Biddly needs your Google account, or a script running on Biddly's own page. Without the `aud` check it's easy: **token substitution**. The attacker's own site with Google sign-in collects your real, Google-signed token and replays it to `/auth/google`.
+- Q3 (0): not sure. Emails move and get reused: a company gives an ex-employee's address to a new hire, an admin renames an account, a domain expires and is bought by someone else. `sub` never changes and is never reused.
+- Q4 (3): the attacker registering first is right, and you spotted the real cost of R31 (the owner is blocked). The danger itself was missing: with auto-linking, the victim signs in with Google to the attacker-made account, fills it with their data, and the attacker still has the password. The long-term fix is email verification plus password reset.
+- Q5 (3): the signature doesn't add `sub` and `aud`; it **proves** that Google wrote those claims and nobody changed them. A bare email from the browser can be sent by anyone with `curl`.
+- Q6 (3): keys are picked by the header's `kid`, not by trying each one. An unknown `kid` makes Nimbus fetch the JWKS again, which costs one request, invisibly. A key copied into config would break every Google sign-in at the next rotation, and keep trusting a withdrawn key.
+
+The thread through all six: who is making this statement, and how do we know?
 
 **Results:** backend 187/187 with nothing skipped; frontend 37/37, with type check and lint clean. Next is 11e, seller approval.
