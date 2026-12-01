@@ -148,6 +148,13 @@ class SellerApprovalIntegrationTest {
         }
 
         @Test
+        void anAdminSellsWithoutAsking() {
+            assertThat(createAuction(admin)).hasStatus(HttpStatus.CREATED);
+            assertThat(mvc.get().uri(QUEUE).header(HttpHeaders.AUTHORIZATION, AccessTokens.bearer(jwtService, admin)))
+                    .bodyJson().extractingPath("$.length()").isEqualTo(0);
+        }
+
+        @Test
         void withoutApprovalCreatingAnAuctionIsForbidden() {
             var result = createAuction(rohan);
 

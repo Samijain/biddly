@@ -6,6 +6,12 @@ The *why* and *how* behind each change is in [docs/DEVELOPMENT_LOG.md](docs/DEVE
 
 ## [Unreleased]
 
+### Changed - Admins are approved sellers by default (2026-12-01)
+
+- `User.makeAdmin()` also sets the seller status to `APPROVED`. `AdminBootstrap` now also approves an existing admin who can't sell yet.
+- Migration V8 approves every existing `ADMIN` as a seller.
+- 6 new tests: `UserSellerStatusTest.anAdminIsAlsoAnApprovedSeller` (4 statuses), `AdminBootstrapTest.anExistingAdminWhoCannotSellYetIsApproved`, and `SellerApprovalIntegrationTest.anAdminSellsWithoutAsking`. 226/226 backend tests.
+
 ### Added - Challenge 11e: seller approval (2026-12-01)
 
 - `User.requestSellerAccess`, `approveSeller` and `rejectSeller`: guard clauses for the R32 moves, each refusing a wrong move with `422` (`SELLER_REQUEST_ALREADY_PENDING`, `ALREADY_A_SELLER`, `SELLER_REQUEST_NOT_PENDING`) and changing nothing.

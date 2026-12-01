@@ -66,7 +66,7 @@ The server enforces every rule in [docs/business-rules.md](docs/business-rules.m
 - Sellers can't bid on their own auctions.
 - The **first** bid must be at least `startingPrice`, so a bid equal to the starting price is valid. Every **later** bid must be at least `currentPrice + minimumIncrement`. Every bid must arrive before `endTime`, by the server clock.
 - Accepted bids are immutable, and an auction has at most one winner.
-- Anyone signed in can bid, but only an admin-approved seller can create auctions (R32). Hiding a button in the UI is never the check: the server refuses with `403 SELLER_NOT_APPROVED`.
+- Anyone signed in can bid, but only an admin-approved seller can create auctions (R32). Admins are approved sellers by default (`User.makeAdmin`), so the check stays "status is `APPROVED`", never "or role is `ADMIN`". Hiding a button in the UI is never the check: the server refuses with `403 SELLER_NOT_APPROVED`.
 - Never seed an admin with a password. The first admin comes from `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` (`AdminBootstrap`).
 
 Don't decide the open questions in that file on the owner's behalf. Ask instead.

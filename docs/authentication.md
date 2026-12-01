@@ -634,7 +634,7 @@ stateDiagram-v2
 
 The seller status is **not** in the token, so an approval takes effect on the very next request. The frontend's copy of the account can still be old, so `/become-a-seller` loads `/auth/me` and passes it to `session.updateAccount`.
 
-**The first admin:** `AdminBootstrap` runs at startup. If `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` is set and an account has that email, it becomes `ADMIN`. The person signs up first, with their own password or Google, so no admin password exists anywhere. Removing the variable demotes no one.
+**The first admin:** `AdminBootstrap` runs at startup. If `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` is set and an account has that email, it becomes `ADMIN`, and with that an approved seller: `User.makeAdmin()` sets both, so admins sell without asking. Migration V8 approved the admins that existed before. The person signs up first, with their own password or Google, so no admin password exists anywhere. Removing the variable demotes no one.
 
 ---
 
@@ -682,3 +682,4 @@ Then change the "Current state" line at the top.
 | 2026-11-25 | 11d done: Google ID token checks (R30) and the account rules (R31) |
 | 2026-11-25 | 11e set up: roles from the token, the admin URL rule, `AdminBootstrap`, section 12.1 (seller status) |
 | 2026-12-01 | 11e done: seller approval (R32, US-33, US-43) |
+| 2026-12-01 | Admins are approved sellers by default (`makeAdmin`, V8) |

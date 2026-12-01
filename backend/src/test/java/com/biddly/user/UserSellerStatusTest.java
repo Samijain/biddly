@@ -103,6 +103,18 @@ class UserSellerStatusTest {
         }
     }
 
+    /** Admins sell without asking: becoming an admin approves, whatever the status was. */
+    @ParameterizedTest
+    @EnumSource(SellerStatus.class)
+    void anAdminIsAlsoAnApprovedSeller(SellerStatus from) {
+        var user = user(from);
+
+        user.makeAdmin();
+
+        assertThat(user.getRole()).isEqualTo(Role.ADMIN);
+        assertThat(user.getSellerStatus()).isEqualTo(SellerStatus.APPROVED);
+    }
+
     private static User user(SellerStatus status) {
         return TestUsers.withSellerStatus(new User("Rohan", "rohan@test.dev"), status);
     }

@@ -1261,3 +1261,22 @@ You wrote the three seller-status moves on `User`, the three `SellerService` met
 **Style notes left as they are (your call):** enums compare with `==`/`!=` (null-safe, and each value exists once) rather than `.equals`; no `else` is needed after a `throw`; two messages start with a space.
 
 **Results:** backend 220/220 with nothing skipped; frontend 41/41, with type check and lint clean. With 11e, all five parts of Challenge 11 are done. The six 11e review questions are at the end of the brief in `docs/CHALLENGES.md`.
+
+---
+
+## Session 37 - 2026-12-01 - Admins sell without asking
+
+You noticed that an admin had to ask, and then approve themselves, before selling. You decided admins should be approved sellers by default.
+
+**The options we weighed:**
+- **Keep them separate (separation of duties).** Marketplaces often stop staff from selling, because the person who approves sellers and settles disputes shouldn't compete with them. A fair argument, but on Biddly the admin is the owner.
+- **Let the role skip the check:** `createAuction` allows `APPROVED` *or* `ADMIN`. Rejected: it mixes a role into a state rule, the database would still say `NONE` (so the UI would keep sending the admin to "Become a seller"), and every future "can sell?" check would need the same exception.
+- **Promote and approve together (chosen):** `User.makeAdmin()` sets `role = ADMIN` *and* `sellerStatus = APPROVED`. `createAuction` keeps one rule, and the database stays the truth.
+
+**What changed:**
+- `User.makeAdmin()` approves too.
+- `AdminBootstrap` used to skip anyone already `ADMIN`. It now also fixes an admin who can't sell yet, so an admin from before this change catches up on the next start.
+- **Migration V8** approves every existing admin, including any promoted by hand in SQL.
+- 6 tests: `makeAdmin` from each of the 4 statuses, the bootstrap catch-up, and an admin creating an auction over HTTP with an empty queue.
+
+**Results:** backend 226/226; no frontend change was needed, because `/auth/me` now simply says `APPROVED` for admins.

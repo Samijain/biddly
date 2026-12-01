@@ -127,9 +127,13 @@ public class User {
         return sellerRequestedAt;
     }
 
-    /** Ready for you: used by AdminBootstrap at startup. The new role is in the next access token. */
+    /**
+     * An admin is also an approved seller (R32), so createAuction keeps its one rule: only APPROVED sells. The new
+     * role reaches the server with the next access token; the seller status works on the next request.
+     */
     public void makeAdmin() {
         role = Role.ADMIN;
+        sellerStatus = SellerStatus.APPROVED;
     }
 
     /**

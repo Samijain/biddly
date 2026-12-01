@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** The first admin comes from an email in the environment, never from a password in Git. */
 class AdminBootstrapTest {
@@ -22,6 +23,19 @@ class AdminBootstrapTest {
         new AdminBootstrap(userRepository, "  asha@test.dev ").run(null);
 
         assertThat(asha.getRole()).isEqualTo(Role.ADMIN);
+        assertThat(asha.getSellerStatus()).isEqualTo(SellerStatus.APPROVED);
+    }
+
+    /** An admin promoted before admins could sell by default catches up on the next start. */
+    @Test
+    void anExistingAdminWhoCannotSellYetIsApproved() {
+        var asha = TestUsers.withSellerStatus(new User("Asha", "asha@test.dev"), SellerStatus.NONE);
+        ReflectionTestUtils.setField(asha, "role", Role.ADMIN);
+        when(userRepository.findByEmailIgnoreCase("asha@test.dev")).thenReturn(Optional.of(asha));
+
+        new AdminBootstrap(userRepository, "asha@test.dev").run(null);
+
+        assertThat(asha.getSellerStatus()).isEqualTo(SellerStatus.APPROVED);
     }
 
     @Test

@@ -33,7 +33,7 @@ public class AdminBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         if (email == null || email.isBlank()) return;
         userRepository.findByEmailIgnoreCase(email.trim()).ifPresentOrElse(user -> {
-            if (user.getRole() == Role.ADMIN) return;
+            if (user.getRole() == Role.ADMIN && user.getSellerStatus() == SellerStatus.APPROVED) return;
             user.makeAdmin();
             log.info("Made account {} an admin (BIDDLY_BOOTSTRAP_ADMIN_EMAIL)", user.getId());
         }, () -> log.warn("BIDDLY_BOOTSTRAP_ADMIN_EMAIL is set, but no account has that email yet. Sign up, then restart."));
