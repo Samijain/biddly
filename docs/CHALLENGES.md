@@ -18,7 +18,7 @@ Ask for a hint whenever you are stuck, and ask for a code review when you are fi
 | 11a | Register with email and password (`AuthService.register`) | Spring Boot / Spring Security | ✅ Done (2026-11-23): 114/114 backend tests, including four simultaneous sign-ups for one email |
 | 11b | Sign in, JWT access token, refresh cookie, sign out (`AuthService.login`, `SessionService.refresh`, `SessionService.logout`) | Spring Boot / Spring Security | ✅ Done (2026-11-24): 142/142 backend tests, including a reused refresh token ending every session |
 | 11c | Protect the API: ownership (R1) in `AuctionService`, "My bids" (`BidService.listMyBids`) | Spring Boot / Spring Security / JPA | ✅ Done (2026-11-24): 166/166 backend tests, including an owner check that doesn't depend on which id is bigger |
-| 11d | Sign in with Google (verify Google's ID token) | Spring Boot / OpenID Connect / React | ⏳ Planned |
+| 11d | Sign in with Google: check Google's ID token (`GoogleTokenVerifier.verify`), account rules (`GoogleSignInService.signIn`) | Spring Boot / OpenID Connect / React | ✅ Done (2026-11-25): 187/187 backend tests, including forged, expired and other-app tokens and the account pre-hijacking refusal. [Brief](#challenge-11d---sign-in-with-google-spring-boot--openid-connect) |
 | 11e | Seller approval: request, admin approves, only approved sellers create auctions | Spring Boot / Spring Security / React | ⏳ Planned |
 
 ---
@@ -600,7 +600,7 @@ Each part gets a full brief, starter code and disabled tests when it starts, lik
   - **Find the account by Google's** `sub`, the account ID that never changes. Found: sign in.
   - **Not found, and no account has this email:** create one with the Google name and email, and no password.
   - **Not found, but the email already has a password account:** refuse with `409 ACCOUNT_EXISTS` (R31).
-- **I prepare:** the Google button in the frontend, a `GoogleTokenVerifier` interface so tests can use fake tokens signed with a test key instead of calling Google, the configuration (`GOOGLE_CLIENT_ID` from the environment), and step-by-step setup notes for the Google Cloud Console.
+- **I prepare:** the Google button in the frontend, a `GoogleTokenVerifier` that takes its signature checker from outside, so tests can use fake tokens signed with a test key instead of calling Google, the configuration (`GOOGLE_CLIENT_ID` from the environment), and step-by-step setup notes for the Google Cloud Console. Full brief: [Challenge 11d](#challenge-11d---sign-in-with-google-spring-boot--openid-connect) below.
 - **You set up once:** a Google Cloud project, the OAuth consent screen in testing mode with yourself as a test user, and a "Web application" OAuth client ID with `http://localhost:5180` as an authorised JavaScript origin. This flow needs **no client secret**. The client ID isn't secret, but it still comes from the environment so each environment can use its own.
 - **You learn:** OAuth 2.0 vs OpenID Connect; ID tokens vs access tokens; verifying a JWT someone else signed (public keys) vs one you signed yourself; why `sub` and not email identifies a Google user; the account pre-hijacking attack.
 
@@ -873,3 +873,138 @@ For `listMyBids`, one JPQL query can do the whole job: start `from Bid b join b.
 Hint 3
 
 If entries go missing, check how you reach `a.leadingBidder`. A path like `a.leadingBidder.id` in `select` or `group by` makes Hibernate add an **inner** join, which silently drops rows where it's `null`. `left join a.leadingBidder lb` and then `lb.id` doesn't.
+
+---
+
+## Challenge 11d - Sign in with Google (Spring Boot / OpenID Connect)
+
+**Why:** some people would rather not have another password. With **Sign in with Google**, Google proves who the user is and gives the browser an **ID token**: a JWT that Google signed, saying "this is Google account `sub`, with this verified email, and it's for Biddly". Biddly checks that token and then starts its **own** session, exactly as after a password sign-in. Everything after sign-in stays the same.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant G as Google
+    participant A as Biddly API
+    B->>G: Sign in with Google (Google's button, Google's page)
+    G-->>B: ID token (JWT, signed by Google with RS256)
+    B->>A: POST /api/v1/auth/google { idToken }
+    A->>G: Google's public keys (JWKS), once, then cached
+    A->>A: check signature, expiry, issuer, audience, email_verified
+    A->>A: find the account by sub, or create it (R30, R31)
+    A-->>B: Biddly access token + biddly_refresh cookie
+```
+
+**Files:**
+
+- `backend/src/main/java/com/biddly/auth/GoogleTokenVerifier.java`, method `verify`.
+- `backend/src/main/java/com/biddly/auth/GoogleSignInService.java`, method `signIn`.
+
+Their Javadoc lists the rules.
+
+**Ready for you (don't change unless you want to):**
+
+- **Migration V6:** `users.google_subject`, with a unique index. Null for password accounts. `User.fromGoogle(name, email, sub)` creates an account with no password; `getGoogleSubject()`; `UserRepository.findByGoogleSubject`.
+- `configuration/GoogleConfig`: builds the verifier with a `NimbusJwtDecoder` that fetches Google's public keys from `https://www.googleapis.com/oauth2/v3/certs` and accepts only RS256. The decoder already checks the **signature** and the **expiry**; you check the **claims**. It's deliberately not a `JwtDecoder` bean, so the resource server keeps accepting only Biddly's own tokens.
+- `biddly.auth.google.client-id` from `GOOGLE_CLIENT_ID`. Empty by default, which means every Google token is refused.
+- `GoogleIdentity(subject, email, name)`, and `GoogleTokenVerifier.invalidGoogleToken()` for the one 401 every refusal gets.
+- `POST /api/v1/auth/google` (`AuthController`) with `GoogleSignInRequest(idToken)`. It returns the same `TokenResponse` and cookie as `/login`, through the same `SessionService.issue`.
+- **Tests:** `GoogleTestTokens` makes fake Google tokens signed with a test RSA key pair, plus one signed with a key "Google" never had. `GoogleTestTokens.Config` swaps the real verifier for one that trusts the test key, so no test ever calls Google.
+- **Frontend:**
+  - `GoogleSignInButton` loads Google's script and draws Google's own button under an "or" divider on the sign-in page.
+  - It's hidden until `VITE_GOOGLE_CLIENT_ID` is set, so nothing changes before your Google setup.
+  - Google's answer goes to `signInWithGoogle` in `features/auth/session.ts`, which starts the same session as a password sign-in (1 new test). Errors such as `ACCOUNT_EXISTS` show above the form.
+
+**Tests:** remove `@Disabled("CHALLENGE 11d ...")` from:
+
+- `GoogleTokenVerifierTest` (13 unit tests):
+  - a valid token, the issuer without `https://`, and an audience list that includes us are accepted;
+  - with no `name`, the start of the email is used;
+  - another app's audience, another issuer, an expired token, another key, an unverified or missing `email_verified`, and three kinds of garbage all get `401 INVALID_GOOGLE_TOKEN`.
+- `GoogleSignInIntegrationTest.Challenge11d` (6 tests over HTTP):
+  - the first sign-in creates an account without a password;
+  - its access token works on `/auth/me`;
+  - the same `sub` finds the same account after the email changed;
+  - an email with a password account gets `409 ACCOUNT_EXISTS` and stays unlinked;
+  - a suspended account gets `403`;
+  - a bad token creates nothing.
+
+  Its other 2 tests are already enabled and must keep passing: a blank `idToken` is `400`, and a Google-only account can't sign in with a password.
+
+**Run:** `cd backend; .\mvnw.cmd test -Dtest="GoogleTokenVerifierTest,GoogleSignInIntegrationTest"`, then the full suite.
+
+### Google Cloud setup (once, about 10 minutes)
+
+The tests don't need any of this. You need it only to click the real button.
+
+1. Open <https://console.cloud.google.com/>, and create a project called `Biddly dev`.
+2. **APIs & Services > OAuth consent screen** (now called "Google Auth Platform"):
+   - User type **External**, app name `Biddly`, and your email as the support and developer contact.
+   - Scopes: none extra. The defaults `openid`, `email` and `profile` are all we use.
+   - Leave it in **Testing**, and add your own Gmail address under **Test users**. Only test users can sign in.
+3. **Credentials (or Clients) > Create credentials > OAuth client ID**:
+   - Application type **Web application**.
+   - **Authorised JavaScript origins:** `http://localhost:5180` **and** `http://localhost`. Google's button needs both for local development.
+   - No redirect URIs: the button hands the token straight to the page.
+   - Copy the **client ID** (it ends in `.apps.googleusercontent.com`). Ignore the client secret; this flow never uses it.
+4. Give the client ID to both apps. **Neither file is committed**; both are covered by `.gitignore`.
+   - Frontend: create `frontend/.env.local` with `VITE_GOOGLE_CLIENT_ID=<your client id>`, then restart `npm run dev`.
+   - Backend: set it in the terminal that runs Spring Boot, then restart it.
+
+     ```powershell
+     $env:GOOGLE_CLIENT_ID = "<your client id>"; .\mvnw.cmd spring-boot:run
+     ```
+
+**Try it:**
+
+- Open <http://localhost:5180/sign-in> and click **Continue with Google**. You come back signed in, with no Biddly password.
+- In the Network tab, open the `/auth/google` request, copy the `idToken` and paste it into <https://jwt.io>. Find `iss`, `aud`, `sub`, `email_verified` and the `kid` in the header. Which of Google's keys signed it?
+- Look at the account in the database:
+
+  ```powershell
+  "SELECT id, email, password_hash IS NULL AS no_password, google_subject FROM users ORDER BY id;" | docker exec -i biddly-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+  ```
+
+- Register a password account with your Gmail address first (in another database or with another Gmail address), then try Google with it: you should get the `ACCOUNT_EXISTS` message.
+
+### Acceptance criteria
+
+- **Token (R30):**
+  - accepted only with a valid Google signature, not expired;
+  - issuer `https://accounts.google.com` or `accounts.google.com`;
+  - audience containing **our** client ID;
+  - `email_verified` exactly `true`.
+  - Anything else, including garbage that isn't a JWT at all, gets `401 INVALID_GOOGLE_TOKEN`, "Google sign-in failed. Please try again." Never a `500`.
+- **First sign-in:** creates an account with the Google name (trimmed) and email (lower case), no password, role `USER` and the Google `sub`. Then `200` with the same body and cookie as `/login`.
+- **Later sign-ins:** the account is found by `sub`, never by email. A changed Google email still reaches the same account.
+- **Email already used by a password account (R31):** `409 ACCOUNT_EXISTS`, "This email already has an account. Sign in with your password." No session, and the account is not linked.
+- **Suspended:** `403 ACCOUNT_SUSPENDED`, and no session.
+- The 168 tests that already pass keep passing.
+
+### Learn first
+
+- **Section 6 of the [authentication primer](learning/authentication-primer.md)** (OAuth 2.0 and OpenID Connect), and [authentication.md section 4.1](authentication.md#41-sign-in-with-google-challenge-11d).
+- **HS256 vs RS256:** Biddly signs its own tokens with one shared secret (HS256). Google signs with a **private** key and publishes the **public** keys (RS256). Why can't Google use HS256 for tokens that thousands of websites need to check?
+- **JWKS and `kid`:** open <https://www.googleapis.com/oauth2/v3/certs>. Why are there two or three keys, and how does the decoder pick the right one?
+- **`aud`:** in `Jwt`, `getAudience()` is a `List<String>`. Why must you check it, when the signature already proves Google made the token?
+- **`getClaimAsBoolean("email_verified")`** returns a `Boolean`, which can be `null`. What does `if (jwt.getClaimAsBoolean(...))` do when it is?
+
+### Questions to answer in your PR description
+
+1. OAuth 2.0 vs OpenID Connect: which one gives us the ID token, and what is an OAuth **access token** for instead? Why must you never accept a Google access token as proof of who someone is?
+2. What would an attacker need to do to get a Google ID token with `aud` = Biddly's client ID for **your** Google account? What if you skipped the audience check?
+3. Why find the account by `sub` and not by email? Give a real way a Google account's email can change, or an email can end up at a different person.
+4. Explain the "account pre-hijacking" attack that R31 stops, step by step, starting with an attacker who registers `you@gmail.com` with their own password.
+5. The browser could send us just the user's email after Google's popup. Why is that worthless, and what does the ID token's signature add?
+6. Google rotates its signing keys. What happens to our server on the first token signed with a new key, and what would happen if we had copied Google's public key into `application.yml` instead?
+
+Hint 1
+
+`verify`: wrap only `decoder.decode(idToken)` in `try`/`catch (JwtException e)` and throw `invalidGoogleToken()`. Then check the claims on the `Jwt` you got back: `getClaimAsString("iss")`, `getAudience()`, `getClaimAsBoolean("email_verified")`, `getSubject()`, `getClaimAsString("email")` and `getClaimAsString("name")`.
+
+Hint 2
+
+`signIn`: `verify` first. Then `findByGoogleSubject(identity.subject())`. If it's empty, check `existsByEmailIgnoreCase` **before** creating anything. Check `SUSPENDED` on the found account the same way `login` does, and finish with `sessionService.issue(user)`.
+
+Hint 3
+
+If `treatsAMissingEmailVerifiedAsUnverified` throws a `NullPointerException` instead of a 401, you unboxed a `null` `Boolean`. `Boolean.TRUE.equals(...)` is `true` only for a real `true`. If `aBadTokenIsRefusedAndCreatesNothing` gets a `500`, look at which exception escaped: only `JwtException` means "bad token".

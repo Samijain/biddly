@@ -76,6 +76,12 @@ export async function signIn(input: LoginInput): Promise<Account> {
   return response.account
 }
 
+export async function signInWithGoogle(idToken: string): Promise<Account> {
+  const response = await authApi.signInWithGoogle(idToken)
+  startSession(response)
+  return response.account
+}
+
 /** Signed out locally even if the server can't be reached; the cookie then simply expires. */
 export async function signOut(): Promise<void> {
   try {

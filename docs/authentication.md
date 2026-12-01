@@ -3,11 +3,12 @@
 How Biddly knows **who you are** (authentication) and **what you may do** (authorization), end to end.
 This describes the code as it is, not the plan. Update it whenever a challenge changes the flow (see [Keeping this file up to date](#keeping-this-file-up-to-date)).
 
-**Current state (Challenge 11c done, 2026-11-24):**
-- People can register, sign in, stay signed in and sign out.
+**Current state (Challenge 11d done, 2026-11-25):**
+- People can register, sign in with a password **or with Google**, stay signed in and sign out.
 - **Deny by default:** without a valid access token, only browsing (`GET` auctions, bids, categories), the auth endpoints and the health check work. Every other request gets `401`.
 - The seller and the bidder are the signed-in user (the token's `sub`), never ids from the request body.
 - Only an auction's seller may edit, publish or cancel it (`403 NOT_AUCTION_OWNER`). "My bids" lists only your own bids.
+- **Sign in with Google** checks Google's RS256 ID token and finds the account by Google's `sub`. It never takes over a password account with the same email (`409 ACCOUNT_EXISTS`). See [section 4.1](#41-sign-in-with-google-challenge-11d).
 
 For the *why* behind these ideas, read the [authentication primer](learning/authentication-primer.md) first.
 
@@ -22,6 +23,7 @@ For the *why* behind these ideas, read the [authentication primer](learning/auth
 | Signing key | A shared secret of at least 32 bytes (256 bits) | `JWT_SECRET` environment variable | Never in Git (dev and test use public dev-only keys) |
 | Refresh token | 32 bytes from **`SecureRandom`**, encoded as **Base64url** (43 characters), 14 days | `SessionService.newRawToken` | Browser: `HttpOnly` cookie `biddly_refresh`. Server: only its **SHA-256** hash (64 hex characters) in `refresh_tokens.token_hash` |
 | Token check on each request | Spring Security **OAuth 2 resource server**: Nimbus JOSE + JWT checks the signature, expiry and issuer | `SecurityConfig`, `JwtConfig.jwtDecoder` | - |
+| Google ID token (11d) | JWT signed by Google with **RS256** (RSA, asymmetric). Checked with Google's **public** keys from its JWKS URL, fetched once and cached | `GoogleConfig`, `GoogleTokenVerifier` | Nowhere: used once at sign-in. Only Google's account ID (`sub`) is kept, in `users.google_subject` |
 
 There's **no salt for refresh tokens** on purpose: they are already 256 random bits, and the same hash every time is what lets the server find a row by its hash (see [section 8](#8-why-bcrypt-for-passwords-but-sha-256-for-refresh-tokens)).
 
@@ -185,6 +187,73 @@ Set-Cookie: biddly_refresh=<43 characters>; Path=/api/v1/auth; Max-Age=1209600; 
 | `Path=/api/v1/auth` | Sent only to the auth endpoints, not with every auction request |
 | `Max-Age=1209600` | 14 days, matching the server's `REFRESH_TOKEN_LIFETIME` |
 | `Secure` | HTTPS only. Off in dev (`COOKIE_SECURE`), because dev runs on plain `http://localhost` |
+
+### 4.1 Sign in with Google (Challenge 11d)
+
+Google proves who the user is; Biddly checks Google's proof and then issues **its own** session, through the same `SessionService.issue` as a password sign-in. From then on nothing knows or cares how you signed in.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as Priya
+    participant GB as GoogleSignInButton
+    participant G as Google
+    participant API as AuthController
+    participant GS as GoogleSignInService
+    participant V as GoogleTokenVerifier
+    participant DB as users
+
+    P->>GB: Continue with Google
+    GB->>G: Google's popup: pick an account (Google's page, Google's password)
+    G-->>GB: ID token: JWT signed by Google with RS256
+    GB->>API: POST /api/v1/auth/google { idToken }, no Authorization header
+    API->>GS: signIn(idToken)
+    GS->>V: verify(idToken)
+    V->>G: GET the JWKS public keys (first time only, then cached)
+    V->>V: signature with the key named by the header's kid, exp (60 s skew)
+    V->>V: iss is accounts.google.com, aud contains our client ID, email_verified is true
+    alt any check fails
+        V-->>P: 401 INVALID_GOOGLE_TOKEN
+    end
+    V-->>GS: GoogleIdentity(sub, email, name)
+    GS->>DB: findByGoogleSubject(sub)
+    alt found and SUSPENDED
+        GS-->>P: 403 ACCOUNT_SUSPENDED
+    else found
+        Note over GS: the same account, even if the Google email changed
+    else not found, but the email has an account
+        GS-->>P: 409 ACCOUNT_EXISTS, sign in with your password (R31)
+    else not found at all
+        GS->>DB: INSERT user: Google name, lower-case email, no password, google_subject = sub
+    end
+    GS->>GS: SessionService.issue(user)
+    API-->>P: 200 accessToken + Set-Cookie biddly_refresh, as after /login
+```
+
+**Each check and what it stops (R30):**
+
+| Check | Without it |
+|---|---|
+| Signature with Google's public key | Anyone could write `{"sub": "...", "email": "you@gmail.com"}` and sign it themselves |
+| `exp` | A token copied from a log or a proxy would work forever |
+| `iss` is `https://accounts.google.com` or `accounts.google.com` | Another identity provider's tokens might be accepted |
+| `aud` contains **our** client ID | A real Google token that a user gave to *another* website could be replayed here to sign in as them |
+| `email_verified` is `true` | Someone could make a Google account with an email they don't own |
+| Find by `sub`, not by email | Emails change and get reused; `sub` never changes |
+
+**RS256 vs our HS256:**
+- Google signs with a **private** key that never leaves Google, and publishes the matching **public** keys at `https://www.googleapis.com/oauth2/v3/certs`.
+- Anyone can verify, nobody else can sign. That's what lets millions of websites check Google's tokens.
+- Google **rotates** the keys. The token header's `kid` says which key signed it, and Nimbus fetches the key set again when it sees an unknown `kid`. Copying one public key into our config would break at the next rotation.
+
+**Why `409 ACCOUNT_EXISTS` and not "link the accounts" (R31, account pre-hijacking):**
+1. Biddly doesn't verify emails at registration, so an attacker can register `priya@gmail.com` with **their** password before Priya ever visits.
+2. If a Google sign-in for `priya@gmail.com` simply linked to that account, Priya would sign in happily, and the attacker would still have a working password to the same account.
+3. So a Google sign-in never signs in to an account it didn't create. Linking from a profile page, after a password sign-in, can come later.
+
+**No client secret:** the browser gets the ID token straight from Google's button, and the server only verifies it. The OAuth "authorization code" flow, which swaps a code for tokens on the server, would need one. The **client ID** isn't secret (every visitor's browser sees it), but it comes from the environment (`GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID`) so each environment can have its own.
+
+**The Google decoder is not a `JwtDecoder` bean.** The resource server uses the only `JwtDecoder` bean to check Biddly's access tokens on every request. A Google ID token sent as `Authorization: Bearer` must never count as a Biddly session, so the Google decoder lives inside `GoogleTokenVerifier` only.
 
 ---
 
@@ -502,6 +571,9 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Guessing which emails have accounts at sign-in | One message for every failure (but see the timing trade-off) |
 | Passwords in logs | `RegisterRequest` and `LoginRequest` hide the password in `toString()`; `IssuedSession` hides its tokens |
 | Signing key leaked through Git | `JWT_SECRET` comes from the environment; production has no default, and keys shorter than 32 bytes stop the app starting |
+| A forged or replayed Google token (11d) | Google's RS256 signature, `exp`, `iss`, and `aud` = our client ID; one vague `401 INVALID_GOOGLE_TOKEN` |
+| Account pre-hijacking: someone registers your email with their password before you use Google (11d) | Google sign-in never signs in to an account with that email: `409 ACCOUNT_EXISTS` (R31) |
+| A Google ID token used as a Biddly access token | The resource server's decoder accepts only HS256 with `JWT_SECRET` and issuer `biddly`; the Google decoder is not a bean |
 
 ---
 
@@ -539,11 +611,12 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Register and sign-in rules | `auth/AuthService.java` | `pages/RegisterPage.tsx`, `pages/SignInPage.tsx` |
 | Sessions: issue, refresh, logout | `auth/SessionService.java`, `auth/RefreshToken.java`, `auth/RefreshTokenRepository.java`, `auth/TokenHasher.java` | `features/auth/session.ts` |
 | Endpoints and the cookie | `auth/AuthController.java` | `features/auth/api.ts` |
+| Sign in with Google (11d) | `auth/GoogleTokenVerifier.java`, `auth/GoogleSignInService.java`, `configuration/GoogleConfig.java` | `features/auth/components/GoogleSignInButton.tsx`, `signInWithGoogle` in `features/auth/session.ts` |
 | Sending the token, refresh-and-retry on 401 | - | `lib/http.ts`, `lib/accessToken.ts` |
-| Test tokens | `test/.../auth/AccessTokens.java` | - |
+| Test tokens | `test/.../auth/AccessTokens.java`; fake Google tokens: `test/.../auth/GoogleTestTokens.java` | - |
 | Who is signed in | `@AuthenticationPrincipal Jwt` | `useAuth()` in `features/auth/hooks.ts` |
-| Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql` | - |
-| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`) | `vite.config.ts` proxy |
+| Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql`, `V6__add_google_subject.sql` | - |
+| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`), `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`) | `vite.config.ts` proxy; `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local` |
 
 ---
 
@@ -551,11 +624,6 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 
 When a challenge changes authentication or authorization, update this file in the same change:
 
-- **11d:** add a "Sign in with Google" sequence diagram:
-  - the ID token checks (RS256 with Google's JWKS keys, `iss`, `aud`, `exp`, `email_verified`);
-  - matching on `sub`;
-  - the `409 ACCOUNT_EXISTS` rule (R31);
-  - add RS256 to section 1.
 - **11e:** add the `ADMIN` URL rules and the seller-status state diagram (R32) to section 12.
 
 Then change the "Current state" line at the top.
@@ -565,3 +633,5 @@ Then change the "Current state" line at the top.
 | 2026-11-24 | First version: registration (11a) and sign-in, tokens and sign-out (11b) |
 | 2026-11-24 | 11c set up: deny by default, JSON 401/403, identity from `sub`, refresh-and-retry, protected pages |
 | 2026-11-24 | 11c done: ownership (R1) and "My bids" |
+| 2026-11-24 | 11d set up: section 4.1 (Sign in with Google), RS256 in section 1, Google threats in section 11 |
+| 2026-11-25 | 11d done: Google ID token checks (R30) and the account rules (R31) |

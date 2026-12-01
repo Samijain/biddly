@@ -6,6 +6,25 @@ The *why* and *how* behind each change is in [docs/DEVELOPMENT_LOG.md](docs/DEVE
 
 ## [Unreleased]
 
+### Added - Challenge 11d: Sign in with Google (2026-11-25)
+
+- `GoogleTokenVerifier.verify`: turns `JwtException` from the RS256 decoder into `401 INVALID_GOOGLE_TOKEN`, then checks `iss` (with or without `https://`), that `aud` contains our client ID, and `email_verified`. With no `name`, the start of the email is used (R30).
+- `GoogleSignInService.signIn`: finds the account by Google's `sub`; with no match, refuses an email that already has an account (`409 ACCOUNT_EXISTS`, R31) or creates a password-less account; refuses suspended accounts (`403`); then issues the usual session.
+- All Challenge 11d tests enabled: 187/187 backend tests. R30 and R31 are done; US-32 is done.
+
+### Added - Challenge 11d starter: Sign in with Google (2026-11-24)
+
+- Migration V6: `users.google_subject`, unique when present. `User.fromGoogle` and `UserRepository.findByGoogleSubject`.
+- `POST /api/v1/auth/google` with `GoogleSignInRequest`. It returns the same session as `/login`.
+- `GoogleConfig`: an RS256 `NimbusJwtDecoder` with Google's JWKS keys, deliberately not a `JwtDecoder` bean. Setting `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`).
+- Stubs: `GoogleTokenVerifier.verify` (R30) and `GoogleSignInService.signIn` (R30, R31), both `501` until implemented.
+- Tests:
+  - `GoogleTestTokens`: fake Google tokens signed with a test RSA key.
+  - Disabled: `GoogleTokenVerifierTest` (13) and `GoogleSignInIntegrationTest.Challenge11d` (6).
+  - Enabled (2): a blank token is `400`, and a Google-only account can't sign in with a password.
+- Frontend: Google's **Continue with Google** button on the sign-in page, shown only when `VITE_GOOGLE_CLIENT_ID` is set; `signInWithGoogle` in the session (1 new test).
+- Docs: the Challenge 11d brief with Google Cloud setup steps, and `authentication.md` section 4.1.
+
 ### Added - Challenge 11c: ownership and "My bids" (2026-11-24)
 
 - `AuctionService`: only an auction's seller may edit, publish or cancel it. Anyone else gets `403 NOT_AUCTION_OWNER`, checked after the `404` and before every `422` rule (R1).

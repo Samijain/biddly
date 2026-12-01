@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import { register } from './api'
-import { getAuthState, signIn, signOut, subscribe } from './session'
+import { getAuthState, signIn, signInWithGoogle, signOut, subscribe } from './session'
 
 export function useRegister() {
   return useMutation({ mutationFn: register })
@@ -15,6 +15,10 @@ export function useAuth() {
 
 export function useSignIn() {
   return useMutation({ mutationFn: signIn })
+}
+
+export function useGoogleSignIn() {
+  return useMutation({ mutationFn: signInWithGoogle })
 }
 
 export function useSignOut() {

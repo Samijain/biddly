@@ -12,7 +12,8 @@ import { useForm } from 'react-hook-form'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 
-import { useSignIn } from '../features/auth/hooks'
+import { GoogleSignInButton } from '../features/auth/components/GoogleSignInButton'
+import { useGoogleSignIn, useSignIn } from '../features/auth/hooks'
 import { ApiError } from '../lib/http'
 
 /** Only "is something there?": sign-in never explains which part was wrong (R28). */
@@ -27,6 +28,7 @@ export function SignInPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const signIn = useSignIn()
+  const googleSignIn = useGoogleSignIn()
   const {
     register,
     handleSubmit,
@@ -34,7 +36,9 @@ export function SignInPage() {
   } = useForm<SignInValues>({ resolver: zodResolver(signInSchema), defaultValues: { email: '', password: '' } })
 
   const from = (location.state as { from?: string } | null)?.from ?? '/auctions'
-  const error = signIn.error instanceof ApiError ? signIn.error : null
+  const failure = signIn.error ?? googleSignIn.error
+  const error = failure instanceof ApiError ? failure : null
+  const onSignedIn = () => navigate(from, { replace: true })
 
   return (
     <Container maxWidth="sm" sx={{ py: { xs: 4, md: 6 } }}>
@@ -56,7 +60,10 @@ export function SignInPage() {
             component="form"
             spacing={3}
             noValidate
-            onSubmit={handleSubmit((values) => signIn.mutate(values, { onSuccess: () => navigate(from, { replace: true }) }))}
+            onSubmit={handleSubmit((values) => {
+              googleSignIn.reset()
+              signIn.mutate(values, { onSuccess: onSignedIn })
+            })}
           >
             {error && (
               <Alert severity={error.code === 'NOT_IMPLEMENTED' ? 'info' : 'error'}>
@@ -89,6 +96,13 @@ export function SignInPage() {
             <Button type="submit" variant="contained" size="large" loading={signIn.isPending}>
               Sign in
             </Button>
+
+            <GoogleSignInButton
+              onCredential={(idToken) => {
+                signIn.reset()
+                googleSignIn.mutate(idToken, { onSuccess: onSignedIn })
+              }}
+            />
           </Stack>
         </CardContent>
       </Card>

@@ -35,6 +35,10 @@ public class User {
     @Column
     private String passwordHash;
 
+    /** Google's account ID ({@code sub}) for accounts made by Google sign-in (11d), otherwise null. */
+    @Column
+    private String googleSubject;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role = Role.USER;
@@ -66,6 +70,13 @@ public class User {
         this.passwordHash = passwordHash;
     }
 
+    /** An account created by its first Google sign-in (11d): no password, found later by Google's {@code sub}. */
+    public static User fromGoogle(String displayName, String email, String googleSubject) {
+        var user = new User(displayName, email, null);
+        user.googleSubject = googleSubject;
+        return user;
+    }
+
     public Long getId() {
         return id;
     }
@@ -80,6 +91,10 @@ public class User {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getGoogleSubject() {
+        return googleSubject;
     }
 
     public Role getRole() {

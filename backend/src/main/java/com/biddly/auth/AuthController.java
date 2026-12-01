@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.biddly.auth.dto.AccountResponse;
+import com.biddly.auth.dto.GoogleSignInRequest;
 import com.biddly.auth.dto.LoginRequest;
 import com.biddly.auth.dto.RegisterRequest;
 import com.biddly.auth.dto.TokenResponse;
@@ -35,12 +36,14 @@ public class AuthController {
 
     private final AuthService authService;
     private final SessionService sessionService;
+    private final GoogleSignInService googleSignInService;
     private final boolean secureCookie;
 
-    public AuthController(AuthService authService, SessionService sessionService,
+    public AuthController(AuthService authService, SessionService sessionService, GoogleSignInService googleSignInService,
             @Value("${biddly.auth.cookie-secure}") boolean secureCookie) {
         this.authService = authService;
         this.sessionService = sessionService;
+        this.googleSignInService = googleSignInService;
         this.secureCookie = secureCookie;
     }
 
@@ -53,6 +56,12 @@ public class AuthController {
     @PostMapping("/login")
     ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
         return withSession(authService.login(request));
+    }
+
+    /** The same session as a password sign-in: access token in the body, refresh token in the cookie. */
+    @PostMapping("/google")
+    ResponseEntity<TokenResponse> google(@Valid @RequestBody GoogleSignInRequest request) {
+        return withSession(googleSignInService.signIn(request.idToken()));
     }
 
     @PostMapping("/refresh")

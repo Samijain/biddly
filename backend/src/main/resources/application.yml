@@ -50,6 +50,10 @@ biddly:
       secret: ${JWT_SECRET}
     # The refresh cookie is sent over HTTPS only. Local development runs on plain HTTP, so the dev profile turns it off.
     cookie-secure: ${COOKIE_SECURE:true}
+    google:
+      # The OAuth client ID from the Google Cloud Console. Not a secret, but each environment has its own.
+      # Empty means Google sign-in refuses every token (their audience can't match).
+      client-id: ${GOOGLE_CLIENT_ID:}
 
 ---
 spring:

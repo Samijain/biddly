@@ -65,7 +65,7 @@ Open <http://localhost:5180>.
 | PostgreSQL | 5432 | Default |
 | pgAdmin | 5050 | Optional |
 
-Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`.
+Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`. Sign in with Google needs your own OAuth client ID in `GOOGLE_CLIENT_ID` (backend) and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local`; without them the Google button is hidden. Setup steps: [Challenge 11d](docs/CHALLENGES.md#google-cloud-setup-once-about-10-minutes).
 
 ## Tests
 
@@ -91,6 +91,7 @@ cd frontend; npm run lint; npm run typecheck
 | GET | `/api/v1/categories` | Done |
 | POST | `/api/v1/auth/register` | Done (BCrypt hash; `409 EMAIL_TAKEN`, `422 PASSWORD_TOO_LONG`) |
 | POST | `/api/v1/auth/login` | Done (access token in the body, refresh token in an `HttpOnly` cookie; `401 INVALID_CREDENTIALS`, `403 ACCOUNT_SUSPENDED`) |
+| POST | `/api/v1/auth/google` | Done (checks a Google ID token and starts the same session as `/login`; `401 INVALID_GOOGLE_TOKEN`, `409 ACCOUNT_EXISTS`, `403 ACCOUNT_SUSPENDED`) |
 | POST | `/api/v1/auth/refresh` | Done (rotates the refresh cookie; a reused token ends every session) |
 | POST | `/api/v1/auth/logout` | Done (`204`, revokes the token and deletes the cookie) |
 | GET | `/api/v1/auth/me` | Done (needs `Authorization: Bearer <access token>`) |

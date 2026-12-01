@@ -81,7 +81,7 @@ As a visitor, I want to create an account with my email and a password so that I
 - AC ✅ (11c starter): The create, edit and My bids pages send a signed-out visitor to sign-in, then back. Signed out, the bid panel says "Sign in to bid".
 - AC ✅ (Challenge 11c): Only the owner can edit, publish or cancel an auction (R1). Only the owner sees the seller buttons.
 
-**US-32 Sign in with Google** (M5, Challenge 11d)
+**US-32 Sign in with Google** (M5, ✅ Challenge 11d)
 As a visitor, I want to sign up or sign in with my Google account so that I don't need another password.
 - AC: The first Google sign-in creates an account with my Google name and email, and no password. Later sign-ins find the same account by Google's account ID (R30).
 - AC: Only a valid Google ID token for Biddly, with a verified email, is accepted (R30).

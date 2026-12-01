@@ -10,4 +10,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmailIgnoreCase(String email);
 
     Optional<User> findByEmailIgnoreCase(String email);
+
+    /** The account a Google sign-in belongs to (R30). Google's {@code sub} never changes; the email can. */
+    Optional<User> findByGoogleSubject(String googleSubject);
 }

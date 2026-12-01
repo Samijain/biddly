@@ -54,6 +54,20 @@ describe('session', () => {
     expect(headersOf(fetchMock.mock.calls[1])['Authorization']).toBe('Bearer access-1')
   })
 
+  it('signs in with a Google ID token and starts the same session', async () => {
+    const { session, http } = await freshModules()
+    fetchMock.mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(jsonResponse(200, []))
+
+    await session.signInWithGoogle('google-id-token')
+    await http('/api/v1/auctions')
+
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/v1/auth/google')
+    expect(init?.body).toBe('{"idToken":"google-id-token"}')
+    expect(session.getAuthState()).toEqual({ status: 'signedIn', account })
+    expect(headersOf(fetchMock.mock.calls[1])['Authorization']).toBe('Bearer access-1')
+  })
+
   it('refreshes only once when asked twice at the same moment', async () => {
     const { session } = await freshModules()
     fetchMock.mockImplementation(async () => signedIn())

@@ -1116,3 +1116,81 @@ I added `refusesSomeoneElseWhateverTheirIdIs`, where the seller has the higher i
 **Also this session:** you asked for test data, so I added 10 auctions (TV, fridge, AC, scooter, car) to your local dev database only: 5 live and 5 scheduled, from Asha, Rohan and Meera. They're not in a migration, so they aren't in Git.
 
 **Results:** backend 166/166 with nothing skipped; frontend 36/36. Next is 11d, Sign in with Google.
+
+---
+
+## Session 33 - 2026-11-24 - Challenge 11d starter: Sign in with Google
+
+You asked for 11d. Your code is checking Google's ID token (`GoogleTokenVerifier.verify`, R30) and the account rules (`GoogleSignInService.signIn`, R30 and R31). Everything around them is ready.
+
+**What I prepared:**
+- **Migration V6:** `users.google_subject` with a unique index; null for password accounts. `User.fromGoogle(name, email, sub)` makes an account with no password, and `UserRepository.findByGoogleSubject` finds it again.
+- **Google's keys.** `GoogleConfig` builds a `NimbusJwtDecoder` from Google's JWKS URL that accepts only RS256. It checks the signature and the expiry; the claims are your part.
+  - It's deliberately **not** a `JwtDecoder` bean. The resource server uses the one `JwtDecoder` bean for Biddly's own access tokens, and a Google token must never pass as one.
+  - The keys are fetched on the first Google sign-in, not at startup, so the app and the tests start without the network.
+- **Configuration:** `biddly.auth.google.client-id` from `GOOGLE_CLIENT_ID`, empty by default (every Google token is then refused).
+- **Endpoint:** `POST /api/v1/auth/google` with `GoogleSignInRequest(idToken)` (its `toString` hides the token). It answers exactly like `/login`, through the same private `withSession` and `SessionService.issue`.
+- **Tests:**
+  - `GoogleTestTokens` signs fake Google tokens with a test RSA key pair, and `GoogleTestTokens.Config` swaps in a verifier that trusts that key. No test calls Google.
+  - Disabled: `GoogleTokenVerifierTest` (13) and `GoogleSignInIntegrationTest.Challenge11d` (6).
+  - Enabled: a blank `idToken` is `400`, and a Google-only account can't sign in with a password. That one needed no new code: your 11b `login` already gives a `null` hash the vague `401`, because `BCryptPasswordEncoder.matches` returns `false` for it.
+- **Frontend:**
+  - `GoogleSignInButton` loads Google's script and draws Google's own button under an "or" divider on the sign-in page.
+  - It's hidden until `VITE_GOOGLE_CLIENT_ID` is set in `frontend/.env.local` (not committed), so the page looks the same until you do the Google setup.
+  - `signInWithGoogle` in `session.ts` starts the same session as a password sign-in. 1 new test.
+- **Docs:** the Challenge 11d brief with the Google Cloud setup steps, and `authentication.md` section 4.1 (sequence diagram, each check and what it stops, RS256, pre-hijacking), plus sections 1, 11 and 13.
+
+**One thing I left out on purpose:** `database-design.md` planned a check constraint that every account has a password or a Google ID. Most integration tests save users made with `new User(name, email)`, which have neither, so the constraint would break them. The application already guarantees it: registration needs a password, and Google sign-in sets `google_subject`.
+
+**How I checked the tests:** as before: back up the starter files, write a temporary solution, enable the tests, run them, restore.
+- The temporary solution passed all 19 challenge tests, and `AuthSessionIntegrationTest` still passed.
+- Without it, the verifier tests get `UnsupportedOperationException` and the HTTP tests get `501`.
+
+**Results:** backend 185 tests, 168 pass and 17 skipped (the disabled parameterized test counts once); frontend 37/37, with type check and lint clean.
+
+**Your running backend** picks the changes up through DevTools and applies V6 to your dev database. If the restart looks stuck, stop it and run `.\mvnw.cmd spring-boot:run` again.
+
+---
+
+## Session 34 - 2026-11-25 - Challenge 11d: Sign in with Google
+
+You implemented `GoogleTokenVerifier.verify` (R30) and `GoogleSignInService.signIn` (R30, R31). Before writing code, we spent time on the concepts.
+
+**Concepts we went through first:**
+- **The client ID is not a secret,** and it isn't related to `JWT_SECRET`. It's Biddly's public name at Google, and it appears as `aud` in every token. `JWT_SECRET` signs Biddly's own tokens. Google's client *secret* (`GOCSPX-...`) isn't used by this flow.
+- **The Google ID token is used once,** at `/auth/google`. Every later request carries Biddly's own HS256 token. Google does the identity proof; Biddly does the session and all authorization.
+- **ID token vs access token:** an ID token says who the user is. An access token calls Google's APIs, for example to add auctions to Google Calendar with the `calendar.events` scope, which would need the authorization code flow and the client secret. A plain "Add to Google Calendar" link needs no token at all.
+- **A JWT is signed, not encrypted.** The backend doesn't decrypt anything: it verifies the token, and only then trusts `sub`.
+- **`sub`** is a claim in the payload: Google's permanent account ID. The public keys come from Google's JWKS URL, found through the OpenID discovery document, and are chosen by the header's `kid`.
+- **The display name identifies nobody.** Two accounts may share a name; only `id`, `email` and `google_subject` are unique.
+- **Production:** a separate OAuth client with an HTTPS origin; `GOOGLE_CLIENT_ID` at runtime, but `VITE_GOOGLE_CLIENT_ID` at *build* time; the consent screen must be published.
+
+**`verify` took three rounds:**
+
+| Round | Problem | Effect |
+|---|---|---|
+| 1 | `claims.get("aud").equals(clientId)` | `aud` is a `List<String>`, so every valid token got 401 |
+| 1 | No try/catch around `decode` | Expired, forged and garbage tokens got a 500 |
+| 1 | `.toString()` on missing claims; `email` and `name` swapped | NPEs, and users created with their name as their email |
+| 2 | `catch (JwtException ex) { throw ex; }` | Still a 500: catching and rethrowing changes nothing |
+| 2 | `jwt.getIssuer()` | Returns a `URL`, so `accounts.google.com` without `https://` threw `IllegalArgumentException` |
+| 2 | No fallback for a missing `name` | `null` names |
+| 3 | `throw invalidGoogleToken()`, `getClaimAsString("iss")`, the name fallback | Correct: 13/13 |
+
+**`signIn` took two attempts, then I gave you the structure:**
+- Both attempts called `user.get()` on an empty `Optional`, so a first sign-in got a 500.
+- They ran the email check for every sign-in, so a returning Google user would get `409` from their own email.
+- The second attempt built a `new User(...)` from the empty `Optional` instead of from Google's identity, without `googleSubject`, and never saved it.
+- The final version has one `user` variable for both paths. The email check happens only inside "no account has this `sub`". It uses `existsByEmailIgnoreCase` (a yes or no, without loading the row) and saves `User.fromGoogle(...)`. Then the suspension check and `issue(user)`.
+
+**Lessons:**
+- **Translate library exceptions into your own errors.** Catch the narrow type (`JwtException`) around the one call that throws it, and throw your API's error.
+- **Know the type a getter returns.** `getAudience()` is a list and `getIssuer()` is a URL. `equals` across types compiles and is always false: the same trap as 11c's `getSeller().equals(userId)`.
+- **`Optional.get()` without a check is a bug waiting for the empty case.** Use `orElse`, `orElseThrow` or `isPresent` with an `else`.
+- **Run a rule only in the branch it belongs to.** R31 is about accounts you would *create*, not every sign-in.
+
+**Also:** I removed unused imports from both files (`List`, `Map` and `Objects`; `Optional`), with no logic change. I also removed the `@Disabled` markers once each part passed.
+
+**Review questions:** not answered yet. They're in the Challenge 11d brief; I'll grade them when you send them.
+
+**Results:** backend 187/187 with nothing skipped; frontend 37/37, with type check and lint clean. Next is 11e, seller approval.
