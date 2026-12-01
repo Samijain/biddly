@@ -1280,3 +1280,18 @@ You noticed that an admin had to ask, and then approve themselves, before sellin
 - 6 tests: `makeAdmin` from each of the 4 statuses, the bootstrap catch-up, and an admin creating an auction over HTTP with an empty queue.
 
 **Results:** backend 226/226; no frontend change was needed, because `/auth/me` now simply says `APPROVED` for admins.
+
+---
+
+## Session 38 - 2026-12-01 - Challenge 11e review questions
+
+Scores: Q1 4, Q2 0, Q3 3, Q4 2, Q5 2, Q6 0 (not answered); about 2 on average.
+
+- **Q1 (4):** right that the server must check, and that the URL is a way round the UI. A user can't change the database, though. The real bypass is sending the request without the UI: `fetch` in the console with their own token, curl, or edited JavaScript. The UI hides for convenience; the server refuses for security.
+- **Q2 (0):** a URL rule sees only the path, method and token. "Admin?" is about the caller alone, so it's in the token. "Seller of auction 42?" is a relationship between the caller and a row, so it can only be answered after loading that row (`requireOwner`).
+- **Q3 (3):** anything can go in a token; the problem is that it's a 15-minute snapshot. A seller status in the token would delay an approval, and worse, a revocation. The database read is one cheap primary-key lookup on a rare action. Having the role in the token costs the same staleness (`aNewAdminNeedsANewToken`) and saves a lookup on every admin request.
+- **Q4 (2):** `START_TIME_IN_PAST` is about the user's own date, not about other auctions. The order decides the message: a `422` says "fix the date and retry", which is a false trail for someone who may not sell at all. Authorization before validation.
+- **Q5 (2):** `User` is an entity, not a repository, and saving comes from dirty checking in either place. The rules live with the field they protect; with no setter, every caller goes through the guards. Other callers: `makeAdmin`/`AdminBootstrap`, a bulk "approve all", an expiry job, a CSV import.
+- **Q6 (0):** a seeded admin with a password in a public repository is a default credential. The bootstrap holds no secret, only which account. It's safe only if the real owner registered that email *before* the variable takes effect. Biddly doesn't verify emails, so an attacker could register it first and be promoted (pre-hijacking again). Sign up first, preferably with Google, then set the variable and check the logged id.
+
+The thread: where does each fact live, and who can change it?
