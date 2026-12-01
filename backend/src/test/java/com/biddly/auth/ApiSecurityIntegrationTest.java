@@ -24,6 +24,7 @@ import com.biddly.auction.Auction;
 import com.biddly.auction.AuctionRepository;
 import com.biddly.auction.AuctionStatus;
 import com.biddly.bid.BidRepository;
+import com.biddly.user.TestUsers;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
 
@@ -64,7 +65,7 @@ class ApiSecurityIntegrationTest {
         refreshTokenRepository.deleteAll();
         userRepository.deleteAll();
         asha = userRepository.save(new User("Asha", "asha@test.dev"));
-        meera = userRepository.save(new User("Meera", "meera@test.dev"));
+        meera = userRepository.save(TestUsers.approvedSeller("Meera", "meera@test.dev"));
         var start = Instant.now().plus(1, ChronoUnit.HOURS);
         draft = auctionRepository.save(new Auction(asha, null, "Asha's draft", null, null,
                 new BigDecimal("100.00"), new BigDecimal("10.00"), start, start.plus(1, ChronoUnit.DAYS)));

@@ -2,6 +2,7 @@ package com.biddly.user;
 
 import java.time.Instant;
 
+import com.biddly.common.BusinessRuleException;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -46,6 +47,15 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
+
+    /** R32: only APPROVED users may create auctions. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private SellerStatus sellerStatus = SellerStatus.NONE;
+
+    /** When the user last asked for seller access; the admin queue is oldest first. */
+    @Column
+    private Instant sellerRequestedAt;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -107,5 +117,57 @@ public class User {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public SellerStatus getSellerStatus() {
+        return sellerStatus;
+    }
+
+    public Instant getSellerRequestedAt() {
+        return sellerRequestedAt;
+    }
+
+    /** Ready for you: used by AdminBootstrap at startup. The new role is in the next access token. */
+    public void makeAdmin() {
+        role = Role.ADMIN;
+    }
+
+    /**
+     * CHALLENGE 11e - see docs/CHALLENGES.md. The user asks to become a seller (R32, US-33).
+     *   1. status is PENDING            -> BusinessRuleException("SELLER_REQUEST_ALREADY_PENDING", ...)
+     *   2. status is APPROVED           -> BusinessRuleException("ALREADY_A_SELLER", ...)
+     *   3. otherwise (NONE or REJECTED) -> status becomes PENDING, and sellerRequestedAt becomes now
+     */
+    public void requestSellerAccess(Instant now) {
+        if(sellerStatus.equals(SellerStatus.PENDING))
+            throw new BusinessRuleException("SELLER_REQUEST_ALREADY_PENDING"," Seller request is already pending.");
+        else if(sellerStatus.equals(SellerStatus.APPROVED))
+            throw new BusinessRuleException("ALREADY_A_SELLER"," User is already a seller.");
+        else{
+            sellerRequestedAt = now;
+            sellerStatus = SellerStatus.PENDING;
+        }
+    }
+
+    /**
+     * CHALLENGE 11e - an admin says yes (R32, US-43).
+     *   1. status is not PENDING        -> BusinessRuleException("SELLER_REQUEST_NOT_PENDING", ...)
+     *   2. otherwise                    -> status becomes APPROVED
+     */
+    public void approveSeller() {
+        if(!sellerStatus.equals(SellerStatus.PENDING))
+            throw new BusinessRuleException("SELLER_REQUEST_NOT_PENDING","Seller request is not pending");
+        sellerStatus = SellerStatus.APPROVED;
+    }
+
+    /**
+     * CHALLENGE 11e - an admin says no (R32, US-43). The user may ask again later.
+     *   1. status is not PENDING        -> BusinessRuleException("SELLER_REQUEST_NOT_PENDING", ...)
+     *   2. otherwise                    -> status becomes REJECTED
+     */
+    public void rejectSeller() {
+        if(!sellerStatus.equals(SellerStatus.PENDING))
+            throw new BusinessRuleException("SELLER_REQUEST_NOT_PENDING","Seller request is not pending");
+        sellerStatus = SellerStatus.REJECTED;
     }
 }

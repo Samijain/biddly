@@ -7,6 +7,7 @@ import java.util.Optional;
 
 import com.biddly.category.Category;
 import com.biddly.common.ForbiddenException;
+import com.biddly.user.SellerStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,7 +58,10 @@ public class AuctionService {
     }
 
     /**
-     * Creates a draft auction (rules R13, R14, R24):
+     * Creates a draft auction (rules R13, R14, R24, R32):
+     *   CHALLENGE 11e: first find the seller (step 3 below), and refuse anyone whose getSellerStatus() isn't APPROVED
+     *      -> ForbiddenException("SELLER_NOT_APPROVED", ...). This comes before every 422 rule: someone who may not
+     *      sell at all shouldn't be told their start time is wrong.
      *   1. startTime must not be in the past              -> BusinessRuleException("START_TIME_IN_PAST", ...)
      *   2. endTime must be after startTime                -> BusinessRuleException("INVALID_TIME_WINDOW", ...)
      *      and the auction must last 10 minutes to 120 days -> AUCTION_TOO_SHORT, AUCTION_TOO_LONG
@@ -68,10 +72,12 @@ public class AuctionService {
     @Transactional
     public AuctionResponse createAuction(CreateAuctionRequest request, Long sellerId) {
         var now = clock.instant();
-        validateTimeWindow(request.startTime(), request.endTime(), now);
-        var category = findCategory(request.categoryId());
         var seller = userRepository.findById(sellerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", sellerId));
+        if(!seller.getSellerStatus().equals(SellerStatus.APPROVED))
+            throw new ForbiddenException("SELLER_NOT_APPROVED","Seller is not approved");
+        validateTimeWindow(request.startTime(), request.endTime(), now);
+        var category = findCategory(request.categoryId());
         var auction = auctionRepository.save(
             new Auction(seller, category, request.title(), request.description(), request.coverImageUrl(), request.startingPrice(), request.minimumIncrement(), request.startTime(), request.endTime()));
         return auctionMapper.toResponse(auction, now);

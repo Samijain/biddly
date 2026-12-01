@@ -2,16 +2,22 @@ import Container from '@mui/material/Container'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Navigate, useNavigate } from 'react-router'
 
 import { newAuctionFormValues } from '../features/auctions/auctionForm'
 import { AuctionForm } from '../features/auctions/components/AuctionForm'
 import { useCreateAuction } from '../features/auctions/hooks'
+import { useAuth } from '../features/auth/hooks'
+import { canSell } from '../features/seller/sellerStatus'
 
+/** The guard is for a friendly page instead of a 403; the server refuses unapproved sellers either way (R32). */
 export function CreateAuctionPage() {
+  const { account } = useAuth()
   const navigate = useNavigate()
   const createAuction = useCreateAuction()
   const [defaultValues] = useState(newAuctionFormValues)
+
+  if (!canSell(account)) return <Navigate to="/become-a-seller" replace />
 
   return (
     <Container maxWidth="md" sx={{ py: { xs: 4, md: 6 } }}>

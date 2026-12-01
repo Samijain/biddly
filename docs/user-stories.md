@@ -87,16 +87,18 @@ As a visitor, I want to sign up or sign in with my Google account so that I don'
 - AC: Only a valid Google ID token for Biddly, with a verified email, is accepted (R30).
 - AC: If my email already has a password account, Google sign-in is refused with "This email already has an account, sign in with your password" (R31).
 
-**US-33 Request seller access** (M5, Challenge 11e)
+**US-33 Request seller access** (M5, ✅ Challenge 11e)
 As a user, I want to ask to become a seller so that I can list items once an admin approves me.
 - AC: A new account can bid straight away, but can't create auctions until approved (R32).
 - AC: I can see my seller status (none, pending, approved, rejected). After a rejection I can ask again.
+- Done (2026-12-01): `POST /api/v1/me/seller-request` and the `/become-a-seller` page.
 
 ## Administration
 
-**US-43 Approve seller requests** (M5, Challenge 11e)
+**US-43 Approve seller requests** (M5, ✅ Challenge 11e)
 As an administrator, I want to approve or reject seller requests so that only trusted people can list items.
 - AC: I see the pending requests, oldest first. Only an `ADMIN` can approve or reject, and only a `PENDING` request (R32).
+- Done (2026-12-01): the `/admin/seller-requests` page and endpoints, with Approve and Reject. The first admin comes from `BIDDLY_BOOTSTRAP_ADMIN_EMAIL`.
 
 **US-40 Suspend a user** (post-MVP)
 **US-41 View audit history** (post-MVP)

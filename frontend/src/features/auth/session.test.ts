@@ -1,6 +1,13 @@
 import type { Account, TokenResponse } from './types'
 
-const account: Account = { id: 7, displayName: 'Priya Shah', email: 'priya@example.com', role: 'USER', createdAt: '2026-11-23T10:00:00Z' }
+const account: Account = {
+  id: 7,
+  displayName: 'Priya Shah',
+  email: 'priya@example.com',
+  role: 'USER',
+  sellerStatus: 'NONE',
+  createdAt: '2026-11-23T10:00:00Z',
+}
 const credentials = { email: 'priya@example.com', password: 'correct-horse-42' }
 
 function jsonResponse(status: number, body?: unknown): Response {
@@ -162,6 +169,17 @@ describe('session', () => {
 
     await expect(http('/api/v1/me/bids')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes a fresher copy of the signed-in account, but not someone else’s', async () => {
+    const { session } = await freshModules()
+    fetchMock.mockResolvedValueOnce(signedIn())
+    await session.signIn(credentials)
+
+    session.updateAccount({ ...account, sellerStatus: 'APPROVED' })
+    session.updateAccount({ ...account, id: 99, displayName: 'Someone else' })
+
+    expect(session.getAuthState().account).toEqual({ ...account, sellerStatus: 'APPROVED' })
   })
 
   it('signs out locally even if the server cannot be reached', async () => {

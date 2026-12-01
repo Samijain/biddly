@@ -18,6 +18,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.biddly.auction.dto.CreateAuctionRequest;
@@ -27,6 +29,8 @@ import com.biddly.category.CategoryRepository;
 import com.biddly.common.BusinessRuleException;
 import com.biddly.common.ForbiddenException;
 import com.biddly.common.ResourceNotFoundException;
+import com.biddly.user.SellerStatus;
+import com.biddly.user.TestUsers;
 import com.biddly.user.User;
 import com.biddly.user.UserRepository;
 
@@ -53,12 +57,11 @@ class AuctionServiceTest {
         service = new AuctionService(auctionRepository, userRepository, categoryRepository, new AuctionMapper(), clock);
 
         when(auctionRepository.save(any(Auction.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(TestUsers.approvedSeller("Asha", "asha@test.dev")));
     }
 
     @Test
     void createsDraftAuctionWithCurrentPriceEqualToStartingPrice() {
-        when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(new User("Asha", "asha@test.dev")));
-
         var response = service.createAuction(request(NOW.plus(1, ChronoUnit.HOURS), NOW.plus(2, ChronoUnit.DAYS)), SELLER_ID);
 
         assertThat(response.status()).isEqualTo(AuctionStatus.DRAFT);
@@ -85,7 +88,6 @@ class AuctionServiceTest {
 
     @Test
     void acceptsAnAuctionOfExactlyTenMinutes() {
-        when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(new User("Asha", "asha@test.dev")));
         var start = NOW.plus(1, ChronoUnit.HOURS);
 
         var response = service.createAuction(request(start, start.plus(10, ChronoUnit.MINUTES)), SELLER_ID);
@@ -105,7 +107,6 @@ class AuctionServiceTest {
 
     @Test
     void acceptsAnAuctionOfExactly120Days() {
-        when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(new User("Asha", "asha@test.dev")));
         var start = NOW.plus(1, ChronoUnit.HOURS);
 
         var response = service.createAuction(request(start, start.plus(120, ChronoUnit.DAYS)), SELLER_ID);
@@ -134,7 +135,6 @@ class AuctionServiceTest {
 
     @Test
     void rejectsUnknownCategory() {
-        when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(new User("Asha", "asha@test.dev")));
         when(categoryRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.createAuction(request(NOW.plus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS), 99L), SELLER_ID))
@@ -269,6 +269,40 @@ class AuctionServiceTest {
                     .extracting("code").isEqualTo("AUCTION_NOT_EDITABLE");
         }
 
+    }
+
+    /** R32: only an approved seller may create auctions. Checked after finding the seller and before every 422 rule. */
+    @Nested
+    class SellerApproval {
+
+        @ParameterizedTest
+        @EnumSource(value = SellerStatus.class, names = { "NONE", "PENDING", "REJECTED" })
+        void refusesAnyoneWhoIsNotAnApprovedSeller(SellerStatus status) {
+            var seller = TestUsers.withSellerStatus(new User("Rohan", "rohan@test.dev"), status);
+            when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(seller));
+
+            assertThatThrownBy(() -> service.createAuction(request(NOW.plus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)), SELLER_ID))
+                    .isInstanceOf(ForbiddenException.class)
+                    .extracting("code").isEqualTo("SELLER_NOT_APPROVED");
+            verify(auctionRepository, never()).save(any());
+        }
+
+        @Test
+        void checksTheSellerStatusBeforeTheTimeWindow() {
+            when(userRepository.findById(SELLER_ID)).thenReturn(Optional.of(new User("Rohan", "rohan@test.dev")));
+
+            assertThatThrownBy(() -> service.createAuction(request(NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)), SELLER_ID))
+                    .isInstanceOf(ForbiddenException.class)
+                    .extracting("code").isEqualTo("SELLER_NOT_APPROVED");
+        }
+
+        @Test
+        void anUnknownSellerIsStillNotFound() {
+            when(userRepository.findById(SELLER_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.createAuction(request(NOW.minus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS)), SELLER_ID))
+                    .isInstanceOf(ResourceNotFoundException.class);
+        }
     }
 
     /** R1: only an auction's seller may change it. Ownership is checked after the 404 and before every other rule. */

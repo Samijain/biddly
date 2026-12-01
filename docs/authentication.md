@@ -3,12 +3,14 @@
 How Biddly knows **who you are** (authentication) and **what you may do** (authorization), end to end.
 This describes the code as it is, not the plan. Update it whenever a challenge changes the flow (see [Keeping this file up to date](#keeping-this-file-up-to-date)).
 
-**Current state (Challenge 11d done, 2026-11-25):**
+**Current state (Challenge 11e done, 2026-12-01; all of Challenge 11 is done):**
 - People can register, sign in with a password **or with Google**, stay signed in and sign out.
 - **Deny by default:** without a valid access token, only browsing (`GET` auctions, bids, categories), the auth endpoints and the health check work. Every other request gets `401`.
 - The seller and the bidder are the signed-in user (the token's `sub`), never ids from the request body.
 - Only an auction's seller may edit, publish or cancel it (`403 NOT_AUCTION_OWNER`). "My bids" lists only your own bids.
 - **Sign in with Google** checks Google's RS256 ID token and finds the account by Google's `sub`. It never takes over a password account with the same email (`409 ACCOUNT_EXISTS`). See [section 4.1](#41-sign-in-with-google-challenge-11d).
+- **Roles are enforced:** `/api/v1/admin/**` needs the `ADMIN` role, read from the token's `role` claim. The first admin comes from `BIDDLY_BOOTSTRAP_ADMIN_EMAIL`.
+- **Only approved sellers create auctions (R32):** users ask, an admin approves or rejects, and `createAuction` refuses everyone else with `403 SELLER_NOT_APPROVED`. See [section 12.1](#121-seller-status-r32-challenge-11e).
 
 For the *why* behind these ideas, read the [authentication primer](learning/authentication-primer.md) first.
 
@@ -290,6 +292,7 @@ Every request goes through the same filter chain. The URL rules in `SecurityConf
 | `GET /api/v1/auctions/**`, `GET /api/v1/categories/**` | Public: browsing, including the bid history |
 | `/api/v1/auth/**` except `/me` | Public: register, login, refresh, logout use the cookie or nothing |
 | `/actuator/health/**`, `/actuator/info`, `/error` | Public |
+| `/api/v1/admin/**` | Signed in **and** `ROLE_ADMIN` (`hasRole("ADMIN")`), otherwise `401` or `403 FORBIDDEN` |
 | **Anything else** (create, edit, publish, cancel, bid, `/me`, `/me/bids`, and any endpoint added later) | `401`: `anyRequest().authenticated()` |
 
 ```mermaid
@@ -313,6 +316,15 @@ flowchart TD
 
 **No database lookup** happens for the token itself: this is the "stateless" part. `/me` then loads the user by id, only to return the account details.
 
+**From the token to a role.** Spring's default converter only reads the `scope` claim, which our tokens don't have. `SecurityConfig.roleFromToken()` uses a `JwtGrantedAuthoritiesConverter` that reads `role` instead, and adds the `ROLE_` prefix:
+
+| Token claim | Authority | Passes `hasRole("ADMIN")`? |
+|---|---|---|
+| `"role": "USER"` | `ROLE_USER` | No: `403 FORBIDDEN` |
+| `"role": "ADMIN"` | `ROLE_ADMIN` | Yes |
+
+Because the role is read from the token, a new admin needs a **new access token**: after the next refresh (at most 15 minutes), or after signing in again. The test `aNewAdminNeedsANewToken` shows it.
+
 **Gotcha:**
 - The filter checks a Bearer header on **every** endpoint, even open ones. An expired token sent to `/refresh` would get a 401 before `refresh` ever ran.
 - That's why the frontend sends auth requests with `anonymous: true` (`lib/http.ts`), so no `Authorization` header goes with them.
@@ -323,7 +335,7 @@ flowchart TD
 |---|---|---|
 | No token on a protected URL | `401` | `UNAUTHENTICATED` |
 | Bad signature, expired, wrong issuer, not a JWT | `401` | `INVALID_ACCESS_TOKEN` |
-| A URL rule refuses a signed-in user (11e's admin pages) | `403` | `FORBIDDEN` |
+| A URL rule refuses a signed-in user (the admin endpoints, for a `USER`) | `403` | `FORBIDDEN` |
 
 ### 6.1 Who is calling: the seller and the bidder come from the token
 
@@ -552,6 +564,7 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | An access token can't be cancelled before it expires | Short lifetime (15 minutes) | A deny list, at the cost of a lookup on every request |
 | `GET /api/v1/auctions?status=DRAFT` lists everyone's drafts, to anyone | Browsing is public, and drafts hold nothing secret yet | Show drafts only to their seller, for example `GET /api/v1/me/auctions` |
 | Production must set `SPRING_PROFILES_ACTIVE` | `spring.profiles.default: dev` is convenient locally | Without a profile the dev key would sign tokens, so the deployment must set one |
+| A removed admin keeps admin access for up to 15 minutes | The role is in the access token, and demoting isn't even possible yet | Read the role from the database for admin endpoints, or end the user's sessions when the role changes |
 
 ---
 
@@ -574,6 +587,9 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | A forged or replayed Google token (11d) | Google's RS256 signature, `exp`, `iss`, and `aud` = our client ID; one vague `401 INVALID_GOOGLE_TOKEN` |
 | Account pre-hijacking: someone registers your email with their password before you use Google (11d) | Google sign-in never signs in to an account with that email: `409 ACCOUNT_EXISTS` (R31) |
 | A Google ID token used as a Biddly access token | The resource server's decoder accepts only HS256 with `JWT_SECRET` and issuer `biddly`; the Google decoder is not a bean |
+| A user calls the admin endpoints directly, skipping the hidden UI (11e) | `hasRole("ADMIN")` on `/api/v1/admin/**`; the UI hides the link only for tidiness |
+| An unapproved user posts to `/api/v1/auctions` directly (11e) | `createAuction` reads the seller status from the database: `403 SELLER_NOT_APPROVED` (R32) |
+| A seeded admin with a known password | There is none: `AdminBootstrap` promotes an account its owner already created, by the email in `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` |
 
 ---
 
@@ -586,13 +602,39 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Only the owner may edit, publish or cancel an auction (R1) | ✅ `403 NOT_AUCTION_OWNER` from `AuctionService` | 11c |
 | "My bids" shows only your own bids (US-24) | ✅ `GET /api/v1/me/bids`, one JPQL query filtered by the token's user | 11c |
 | Can't bid on your own auction (R3) | ✅ `Auction.acceptBid`, now with the real signed-in bidder | Challenge 7 |
-| Roles `USER` and `ADMIN` | Stored in `users.role` and put in the JWT's `role` claim, but **not enforced** anywhere yet | 11e |
-| Only approved sellers create auctions (R32) | ❌ | 11e |
+| Roles `USER` and `ADMIN` | ✅ `users.role`, in the JWT's `role` claim, mapped to `ROLE_USER` or `ROLE_ADMIN` (see section 6) | 11e |
+| Only admins see and decide seller requests (US-43) | ✅ `hasRole("ADMIN")` on `/api/v1/admin/**` | 11e |
+| Asking to sell, approving and rejecting (R32, US-33) | ✅ Guard clauses on `User`; a wrong move is `422` | 11e |
+| Only approved sellers create auctions (R32) | ✅ `createAuction` checks first: `403 SELLER_NOT_APPROVED` | 11e |
 | A suspended account can't sign in | ✅ `403 ACCOUNT_SUSPENDED` | 11b |
 
 **Authentication vs authorization:**
 - **401 Unauthorized** really means "*unauthenticated*": we don't know who you are.
 - **403 Forbidden** means "we know who you are, and you may not do this".
+
+### 12.1 Seller status (R32, Challenge 11e)
+
+Bidding needs only an account. Selling needs an admin's approval. The status is a column, `users.seller_status`:
+
+```mermaid
+stateDiagram-v2
+    [*] --> NONE: account created
+    NONE --> PENDING: user asks
+    REJECTED --> PENDING: user asks again
+    PENDING --> APPROVED: admin approves
+    PENDING --> REJECTED: admin rejects
+```
+
+| Check | Where | Read from | Refusal |
+|---|---|---|---|
+| Is this an admin? | `SecurityConfig`, URL rule | The **token** (`role` claim) | `403 FORBIDDEN`, before the controller |
+| Is this their auction? (R1) | `AuctionService` | The database (the auction's seller) | `403 NOT_AUCTION_OWNER` |
+| Is this an approved seller? (R32) | `AuctionService.createAuction` | The **database** (`seller_status`) | `403 SELLER_NOT_APPROVED` |
+| Is this move allowed? | `User` methods | The entity | `422` (`SELLER_REQUEST_ALREADY_PENDING`, `ALREADY_A_SELLER`, `SELLER_REQUEST_NOT_PENDING`) |
+
+The seller status is **not** in the token, so an approval takes effect on the very next request. The frontend's copy of the account can still be old, so `/become-a-seller` loads `/auth/me` and passes it to `session.updateAccount`.
+
+**The first admin:** `AdminBootstrap` runs at startup. If `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` is set and an account has that email, it becomes `ADMIN`. The person signs up first, with their own password or Google, so no admin password exists anywhere. Removing the variable demotes no one.
 
 ---
 
@@ -606,6 +648,9 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | The caller's id | `auth/CurrentUser.java` | - |
 | Ownership (R1), "My bids" | `auction/AuctionService.java`, `bid/BidService.java`, `bid/MyBidsController.java` | `pages/MyBidsPage.tsx` |
 | Protected pages | - | `features/auth/components/RequireAuth.tsx`, `app/router.tsx` |
+| Roles from the token, admin URL rule (11e) | `roleFromToken()` in `configuration/SecurityConfig.java` | `navItemsFor` in `components/layout/AppLayout.tsx` |
+| Seller approval (11e) | `user/User.java`, `seller/SellerService.java`, `seller/SellerRequestController.java`, `seller/AdminSellerRequestController.java`, the check in `auction/AuctionService.createAuction` | `features/seller/`, `pages/BecomeSellerPage.tsx`, `pages/AdminSellerRequestsPage.tsx`, `updateAccount` in `features/auth/session.ts` |
+| The first admin | `user/AdminBootstrap.java` | - |
 | JWT key, encoder and decoder | `configuration/JwtConfig.java` | - |
 | Creating access tokens | `auth/JwtService.java` | - |
 | Register and sign-in rules | `auth/AuthService.java` | `pages/RegisterPage.tsx`, `pages/SignInPage.tsx` |
@@ -615,8 +660,8 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Sending the token, refresh-and-retry on 401 | - | `lib/http.ts`, `lib/accessToken.ts` |
 | Test tokens | `test/.../auth/AccessTokens.java`; fake Google tokens: `test/.../auth/GoogleTestTokens.java` | - |
 | Who is signed in | `@AuthenticationPrincipal Jwt` | `useAuth()` in `features/auth/hooks.ts` |
-| Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql`, `V6__add_google_subject.sql` | - |
-| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`), `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`) | `vite.config.ts` proxy; `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local` |
+| Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql`, `V6__add_google_subject.sql`, `V7__add_seller_status.sql` | - |
+| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`), `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`), `biddly.admin.bootstrap-email` (`BIDDLY_BOOTSTRAP_ADMIN_EMAIL`) | `vite.config.ts` proxy; `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local` |
 
 ---
 
@@ -624,7 +669,7 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 
 When a challenge changes authentication or authorization, update this file in the same change:
 
-- **11e:** add the `ADMIN` URL rules and the seller-status state diagram (R32) to section 12.
+- **Later:** if roles can ever be removed, revisit the "removed admin" trade-off in section 10.
 
 Then change the "Current state" line at the top.
 
@@ -635,3 +680,5 @@ Then change the "Current state" line at the top.
 | 2026-11-24 | 11c done: ownership (R1) and "My bids" |
 | 2026-11-24 | 11d set up: section 4.1 (Sign in with Google), RS256 in section 1, Google threats in section 11 |
 | 2026-11-25 | 11d done: Google ID token checks (R30) and the account rules (R31) |
+| 2026-11-25 | 11e set up: roles from the token, the admin URL rule, `AdminBootstrap`, section 12.1 (seller status) |
+| 2026-12-01 | 11e done: seller approval (R32, US-33, US-43) |

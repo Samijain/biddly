@@ -6,6 +6,26 @@ The *why* and *how* behind each change is in [docs/DEVELOPMENT_LOG.md](docs/DEVE
 
 ## [Unreleased]
 
+### Added - Challenge 11e: seller approval (2026-12-01)
+
+- `User.requestSellerAccess`, `approveSeller` and `rejectSeller`: guard clauses for the R32 moves, each refusing a wrong move with `422` (`SELLER_REQUEST_ALREADY_PENDING`, `ALREADY_A_SELLER`, `SELLER_REQUEST_NOT_PENDING`) and changing nothing.
+- `SellerService.requestSellerAccess`, `approve` and `reject`: find the user (`404`), move the status, return the result. The request time comes from the injected `Clock`.
+- `AuctionService.createAuction` checks the seller's status first and refuses anyone not `APPROVED` with `403 SELLER_NOT_APPROVED`, before the time and category rules.
+- All Challenge 11e tests enabled: 220/220 backend tests. R32, US-33 and US-43 are done, and with them all of Challenge 11.
+
+### Added - Challenge 11e starter: seller approval (2026-11-25)
+
+- Migration V7: `users.seller_status` (`NONE`, `PENDING`, `APPROVED`, `REJECTED`) and `seller_requested_at`. Existing sellers and the dev seed users start `APPROVED`. A partial index serves the pending queue.
+- `SecurityConfig` maps the access token's `role` claim to `ROLE_USER` or `ROLE_ADMIN`; `/api/v1/admin/**` needs `ADMIN`.
+- `AdminBootstrap`: the account with the email in `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` becomes `ADMIN` at startup.
+- Endpoints: `POST /api/v1/me/seller-request`; `GET /api/v1/admin/seller-requests` (done, oldest first); `POST /api/v1/admin/seller-requests/{userId}/approve` and `/reject`. The status moves are Challenge 11e stubs (`501`).
+- `AccountResponse` includes `sellerStatus`.
+- Tests:
+  - enabled: 5 new HTTP tests of the admin rule and role claim, and `AdminBootstrapTest` (3); tests that create auctions use approved sellers;
+  - disabled: `UserSellerStatusTest` (13), `AuctionServiceTest.SellerApproval` (5), `SellerApprovalIntegrationTest.Challenge11e` (7).
+- Frontend: `/become-a-seller` and `/admin/seller-requests`; **Sell an item** sends unapproved users to request access; admins get a **Seller requests** link; `session.updateAccount`. 4 new tests.
+- Docs: the Challenge 11e brief; `authentication.md` section 12.1 and updates to sections 6, 10, 11 and 13.
+
 ### Added - Challenge 11d: Sign in with Google (2026-11-25)
 
 - `GoogleTokenVerifier.verify`: turns `JwtException` from the RS256 decoder into `401 INVALID_GOOGLE_TOKEN`, then checks `iss` (with or without `https://`), that `aud` contains our client ID, and `email_verified`. With no `name`, the start of the email is used (R30).

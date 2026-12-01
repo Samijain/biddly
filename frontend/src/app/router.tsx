@@ -2,8 +2,10 @@ import { createBrowserRouter } from 'react-router'
 
 import { AppLayout } from '../components/layout/AppLayout'
 import { RequireAuth } from '../features/auth/components/RequireAuth'
+import { AdminSellerRequestsPage } from '../pages/AdminSellerRequestsPage'
 import { AuctionDetailsPage } from '../pages/AuctionDetailsPage'
 import { AuctionsPage } from '../pages/AuctionsPage'
+import { BecomeSellerPage } from '../pages/BecomeSellerPage'
 import { CreateAuctionPage } from '../pages/CreateAuctionPage'
 import { EditAuctionPage } from '../pages/EditAuctionPage'
 import { HomePage } from '../pages/HomePage'
@@ -27,6 +29,8 @@ export const router = createBrowserRouter([
           { path: 'auctions/new', element: <CreateAuctionPage /> },
           { path: 'auctions/:auctionId/edit', element: <EditAuctionPage /> },
           { path: 'me/bids', element: <MyBidsPage /> },
+          { path: 'become-a-seller', element: <BecomeSellerPage /> },
+          { path: 'admin/seller-requests', element: <AdminSellerRequestsPage /> },
         ],
       },
       { path: '*', element: <NotFoundPage /> },

@@ -65,7 +65,7 @@ Open <http://localhost:5180>.
 | PostgreSQL | 5432 | Default |
 | pgAdmin | 5050 | Optional |
 
-Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`. Sign in with Google needs your own OAuth client ID in `GOOGLE_CLIENT_ID` (backend) and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local`; without them the Google button is hidden. Setup steps: [Challenge 11d](docs/CHALLENGES.md#google-cloud-setup-once-about-10-minutes).
+Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`. Sign in with Google needs your own OAuth client ID in `GOOGLE_CLIENT_ID` (backend) and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local`; without them the Google button is hidden. Setup steps: [Challenge 11d](docs/CHALLENGES.md#google-cloud-setup-once-about-10-minutes). To make yourself an admin, sign up, then start the backend with `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` set to your email; there is no admin password anywhere. Creating auctions needs an admin-approved seller (R32); the dev seed accounts are already approved.
 
 ## Tests
 
@@ -81,7 +81,7 @@ cd frontend; npm run lint; npm run typecheck
 |---|---|---|
 | GET | `/api/v1/auctions?status=ACTIVE&page=0&size=20` | Done |
 | GET | `/api/v1/auctions/{id}` | Done |
-| POST | `/api/v1/auctions` | Done (creates a `DRAFT`; the seller is the signed-in user) |
+| POST | `/api/v1/auctions` | Done (creates a `DRAFT`; the seller is the signed-in user, who must be an approved seller: `403 SELLER_NOT_APPROVED`, R32) |
 | PUT | `/api/v1/auctions/{id}` | Done (edits a `DRAFT`; owner only, `403 NOT_AUCTION_OWNER`) |
 | POST | `/api/v1/auctions/{id}/publish` | Done (`DRAFT` to `ACTIVE` or `SCHEDULED`; owner only) |
 | POST | `/api/v1/auctions/{id}/cancel` | Done (to `CANCELLED`; owner only) |
@@ -94,7 +94,11 @@ cd frontend; npm run lint; npm run typecheck
 | POST | `/api/v1/auth/google` | Done (checks a Google ID token and starts the same session as `/login`; `401 INVALID_GOOGLE_TOKEN`, `409 ACCOUNT_EXISTS`, `403 ACCOUNT_SUSPENDED`) |
 | POST | `/api/v1/auth/refresh` | Done (rotates the refresh cookie; a reused token ends every session) |
 | POST | `/api/v1/auth/logout` | Done (`204`, revokes the token and deletes the cookie) |
-| GET | `/api/v1/auth/me` | Done (needs `Authorization: Bearer <access token>`) |
+| GET | `/api/v1/auth/me` | Done (needs `Authorization: Bearer <access token>`; includes `role` and `sellerStatus`) |
+| POST | `/api/v1/me/seller-request` | Done (ask to become a seller: `PENDING`; `422 SELLER_REQUEST_ALREADY_PENDING`, `422 ALREADY_A_SELLER`) |
+| GET | `/api/v1/admin/seller-requests` | Done (`ADMIN` only; pending requests, oldest first) |
+| POST | `/api/v1/admin/seller-requests/{userId}/approve` | Done (`ADMIN` only; `422 SELLER_REQUEST_NOT_PENDING`, `404`) |
+| POST | `/api/v1/admin/seller-requests/{userId}/reject` | Done (`ADMIN` only; the user may ask again) |
 | GET | `/actuator/health` | Done |
 
 Only the `GET` endpoints for auctions, bids and categories, the auth endpoints (except `/me`) and the health check work without a token. Everything else needs `Authorization: Bearer <access token>` and answers `401` without one. Details: [docs/authentication.md](docs/authentication.md).

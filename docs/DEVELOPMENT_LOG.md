@@ -1202,3 +1202,62 @@ You implemented `GoogleTokenVerifier.verify` (R30) and `GoogleSignInService.sign
 The thread through all six: who is making this statement, and how do we know?
 
 **Results:** backend 187/187 with nothing skipped; frontend 37/37, with type check and lint clean. Next is 11e, seller approval.
+
+---
+
+## Session 35 - 2026-11-25 - Challenge 11e starter: seller approval
+
+You asked for 11e. Your part: the three seller-status moves on `User`, the three `SellerService` methods, and a new first step in `createAuction` (R32, US-33, US-43). Everything around them is ready.
+
+**What I prepared:**
+- **Migration V7:**
+  - `users.seller_status` (default `NONE`, with a check constraint) and `users.seller_requested_at`.
+  - Everyone who already has an auction becomes `APPROVED`, so nobody loses what they could do yesterday. The dev seed approves the three demo users.
+  - A **partial index** on `seller_requested_at WHERE seller_status = 'PENDING'`: the admin queue reads only those rows, and the index stays tiny.
+- **Roles from the token.** Our access tokens carry `role`, but Spring's default converter reads only `scope`, so nobody ever had `ROLE_ADMIN`. `SecurityConfig.roleFromToken()` maps `role` to `ROLE_USER` or `ROLE_ADMIN`, and `/api/v1/admin/**` now needs `hasRole("ADMIN")`.
+- **The first admin.** `AdminBootstrap` promotes the account whose email is in `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` at startup. No admin password exists anywhere: you sign up as usual, and the environment says which account is the admin.
+- **Endpoints:**
+  - `POST /api/v1/me/seller-request`;
+  - `GET /api/v1/admin/seller-requests` (ready: `listPendingRequests`, oldest first);
+  - `POST .../{userId}/approve` and `.../reject`.
+- `AccountResponse` now has `sellerStatus`, so `/auth/me` and sign-in tell the frontend.
+- **Tests:**
+  - `TestUsers` makes approved sellers, admins, and users in any status.
+  - Tests that create auctions now use approved sellers: `AuctionServiceTest` stubs the seller once in `setUp`, and Meera in `ApiSecurityIntegrationTest` is approved. Without this, your check would break them.
+  - Disabled for you: `UserSellerStatusTest` (13), `AuctionServiceTest.SellerApproval` (5), `SellerApprovalIntegrationTest.Challenge11e` (7).
+  - Enabled already: 5 HTTP tests of the role rule (`401`, `403`, admin `200`, oldest first, and `aNewAdminNeedsANewToken`), plus `AdminBootstrapTest` (3).
+- **Frontend:**
+  - **Sell an item** looks the same, but it leads unapproved users to the new `/become-a-seller` page, where they see their status and can ask.
+  - While a request is pending, the page checks for a decision every 15 seconds.
+  - Admins get a **Seller requests** link with Approve and Reject.
+  - `/auctions/new` redirects unapproved users.
+  - `canSell` and `sellerStatusCopy` (3 tests), and `session.updateAccount` (1 test), so the header catches up after an approval.
+- **Docs:** the Challenge 11e brief, and `authentication.md` section 12.1 (seller-status diagram, the role vs ownership vs state table), plus sections 6, 10, 11 and 13.
+
+**A design point worth noticing:** the **role** is read from the token, but the **seller status** from the database.
+- A new admin waits for the next token, up to 15 minutes. That's rare, and it saves a lookup on every admin request.
+- An approval works on the very next request, which matters to the person waiting.
+
+**How I checked the tests:** back up the three starter files, write a temporary solution, run the whole suite with the disabled tests switched on, restore. All 220 passed. With the stubs, the new HTTP tests get `501`.
+
+**Results:** backend 206 tests, 195 pass and 11 skipped (each disabled class or parameterized test counts once); frontend 41/41, with type check and lint clean.
+
+**Your running backend** picks the changes up through DevTools and applies V7. To become admin, restart it with `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` set (see "Try it" in the brief).
+---
+
+## Session 36 - 2026-12-01 - Challenge 11e: seller approval
+
+You wrote the three seller-status moves on `User`, the three `SellerService` methods, and the new first step in `createAuction` (R32, US-33, US-43).
+
+**How it went:**
+- **First run, 10 of 25 tests failed, for three reasons:**
+  - `User.requestSellerAccess` stored `Instant.now()` instead of its `now` parameter, so the test's fixed time never came back. The same in `SellerService`, which has a `Clock` for exactly this. Passing the time in is what makes the method testable.
+  - `createAuction` threw `BusinessRuleException` (`422`). An unapproved seller is a `403`: the request isn't wrong, *this person* may not do it, and no change to the data helps.
+  - The check ran after the time and category rules, so an unapproved user with a past start time heard `422 START_TIME_IN_PAST`, a hint that fixing the date would work.
+- **One bug no test caught:** `new ResourceNotFoundException("User", "User not found")` made the message "User User not found was not found." The second argument is the id.
+- **Second run:** all 25 passed. After the 404 fix you removed the `Disabled` imports. On wrap-up I removed the three `@Disabled` lines, plus unused imports (`Clock` in `User`; `Instant` and `CurrentUser` in `SellerService`).
+- `approveSeller` and `rejectSeller` were right the first time.
+
+**Style notes left as they are (your call):** enums compare with `==`/`!=` (null-safe, and each value exists once) rather than `.equals`; no `else` is needed after a `throw`; two messages start with a space.
+
+**Results:** backend 220/220 with nothing skipped; frontend 41/41, with type check and lint clean. With 11e, all five parts of Challenge 11 are done. The six 11e review questions are at the end of the brief in `docs/CHALLENGES.md`.

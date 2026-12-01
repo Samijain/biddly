@@ -13,6 +13,10 @@ ON CONFLICT ((lower(email))) DO NOTHING;
 UPDATE users SET password_hash = '$2a$10$fHxZO5tDTUbETKIiPv32k.kJuPKJCSjaDr4kxvIU95zgTlpiSnzci'
 WHERE lower(email) IN ('asha@biddly.dev', 'rohan@biddly.dev', 'meera@biddly.dev') AND password_hash IS NULL;
 
+-- Challenge 11e: the demo users are approved sellers, so they can create auctions straight away.
+UPDATE users SET seller_status = 'APPROVED'
+WHERE lower(email) IN ('asha@biddly.dev', 'rohan@biddly.dev', 'meera@biddly.dev') AND seller_status = 'NONE';
+
 INSERT INTO auctions (seller_id, category_id, title, description, cover_image_url,
                       starting_price, current_price, minimum_increment,
                       start_time, end_time, status)

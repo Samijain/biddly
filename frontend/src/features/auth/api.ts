@@ -19,6 +19,10 @@ export async function refresh(): Promise<TokenResponse> {
   return http<TokenResponse>('/api/v1/auth/refresh', { method: 'POST', anonymous: true })
 }
 
+export async function fetchMe(): Promise<Account> {
+  return http<Account>('/api/v1/auth/me')
+}
+
 export async function logout(): Promise<void> {
   return http<void>('/api/v1/auth/logout', { method: 'POST', anonymous: true })
 }

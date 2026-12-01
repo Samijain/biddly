@@ -54,6 +54,10 @@ biddly:
       # The OAuth client ID from the Google Cloud Console. Not a secret, but each environment has its own.
       # Empty means Google sign-in refuses every token (their audience can't match).
       client-id: ${GOOGLE_CLIENT_ID:}
+  admin:
+    # Challenge 11e: this account is made ADMIN at startup (AdminBootstrap). An email, not a password, so nothing
+    # secret is stored. Empty means nobody is promoted.
+    bootstrap-email: ${BIDDLY_BOOTSTRAP_ADMIN_EMAIL:samijain@gmail.com}
 
 ---
 spring:
@@ -90,3 +94,6 @@ biddly:
     jwt:
       secret: test-only-signing-key-not-secret-do-not-reuse
     cookie-secure: false
+  # Tests make their own admins; a variable left set in the terminal mustn't change them.
+  admin:
+    bootstrap-email: ""

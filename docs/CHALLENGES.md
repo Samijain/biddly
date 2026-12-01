@@ -19,7 +19,7 @@ Ask for a hint whenever you are stuck, and ask for a code review when you are fi
 | 11b | Sign in, JWT access token, refresh cookie, sign out (`AuthService.login`, `SessionService.refresh`, `SessionService.logout`) | Spring Boot / Spring Security | ✅ Done (2026-11-24): 142/142 backend tests, including a reused refresh token ending every session |
 | 11c | Protect the API: ownership (R1) in `AuctionService`, "My bids" (`BidService.listMyBids`) | Spring Boot / Spring Security / JPA | ✅ Done (2026-11-24): 166/166 backend tests, including an owner check that doesn't depend on which id is bigger |
 | 11d | Sign in with Google: check Google's ID token (`GoogleTokenVerifier.verify`), account rules (`GoogleSignInService.signIn`) | Spring Boot / OpenID Connect / React | ✅ Done (2026-11-25): 187/187 backend tests, including forged, expired and other-app tokens and the account pre-hijacking refusal. [Brief](#challenge-11d---sign-in-with-google-spring-boot--openid-connect) |
-| 11e | Seller approval: request, admin approves, only approved sellers create auctions | Spring Boot / Spring Security / React | ⏳ Planned |
+| 11e | Seller approval: the seller-status moves on `User`, `SellerService`, and `createAuction` refusing unapproved sellers | Spring Boot / Spring Security / React | ✅ Done (2026-12-01): 220/220 backend tests, including the admin-only queue, `403 SELLER_NOT_APPROVED` before the time rules, and the reject-then-ask-again cycle. [Brief](#challenge-11e---seller-approval-spring-boot--spring-security) |
 
 ---
 
@@ -616,7 +616,7 @@ Each part gets a full brief, starter code and disabled tests when it starts, lik
   - `ADMIN`-only URL rules in the security config;
   - a way to create the first admin without putting credentials in Git: the account whose email matches the `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` environment variable is made `ADMIN` at startup;
   - a "Become a seller" button and status, a small admin page, and **Create auction** shown only to approved sellers.
-- **You learn:** role checks (`hasRole("ADMIN")`) vs ownership checks (R1) vs state rules (R32); why the UI hiding a button is not security; how to bootstrap the first admin safely.
+- **You learn:** role checks (`hasRole("ADMIN")`) vs ownership checks (R1) vs state rules (R32); why the UI hiding a button is not security; how to bootstrap the first admin safely. Full brief: [Challenge 11e](#challenge-11e---seller-approval-spring-boot--spring-security) below.
 
 **Why Google comes last:** after 11b and 11c the whole session machinery exists, so Google is just "a second way to prove who you are". It also keeps 11a-11c free of any Google setup.
 
@@ -1008,3 +1008,129 @@ Hint 2
 Hint 3
 
 If `treatsAMissingEmailVerifiedAsUnverified` throws a `NullPointerException` instead of a 401, you unboxed a `null` `Boolean`. `Boolean.TRUE.equals(...)` is `true` only for a real `true`. If `aBadTokenIsRefusedAndCreatesNothing` gets a `500`, look at which exception escaped: only `JwtException` means "bad token".
+
+## Challenge 11e - Seller approval (Spring Boot / Spring Security)
+
+**Why:** until now anyone with an account could put items up for auction. Real marketplaces check sellers first. With R32, everyone can still bid, but **selling** needs an admin's yes: a user asks, an admin approves or rejects, and only an approved seller can create auctions.
+
+```mermaid
+stateDiagram-v2
+    [*] --> NONE: account created
+    NONE --> PENDING: user asks (POST /me/seller-request)
+    REJECTED --> PENDING: user asks again
+    PENDING --> APPROVED: admin approves
+    PENDING --> REJECTED: admin rejects
+    APPROVED --> [*]: may create auctions
+```
+
+Three different kinds of "no" meet in this challenge. Keep them apart:
+
+| Check | Question it answers | Where | Answer |
+| --- | --- | --- | --- |
+| **Role** | Is this person an admin? | `SecurityConfig`, `hasRole("ADMIN")` on `/api/v1/admin/**` | `403 FORBIDDEN`, before any controller runs |
+| **Ownership (R1)** | Is this *their* auction? | `AuctionService`, `requireOwner` | `403 NOT_AUCTION_OWNER` |
+| **State (R32)** | Is this user an approved seller? Is this request still pending? | `User` methods, `createAuction` | `403 SELLER_NOT_APPROVED`, `422` for a wrong move |
+
+**Files:**
+
+- `backend/src/main/java/com/biddly/user/User.java`, methods `requestSellerAccess(Instant now)`, `approveSeller()` and `rejectSeller()`.
+- `backend/src/main/java/com/biddly/seller/SellerService.java`, methods `requestSellerAccess`, `approve` and `reject`.
+- `backend/src/main/java/com/biddly/auction/AuctionService.java`, method `createAuction`: the new first step.
+
+Their Javadoc lists the rules.
+
+**Ready for you (don't change unless you want to):**
+
+- **Migration V7:**
+  - `users.seller_status` (`NONE`, `PENDING`, `APPROVED`, `REJECTED`; default `NONE`, with a check constraint) and `users.seller_requested_at`.
+  - Everyone who already has an auction becomes `APPROVED`, so no existing seller is locked out. The dev seed approves the three demo users too.
+  - A partial index on `seller_requested_at` for just the `PENDING` rows: the admin queue reads only those.
+- `SellerStatus`, the getters on `User`, and `UserRepository.findBySellerStatusOrderBySellerRequestedAtAscIdAsc`.
+- `SellerService.listPendingRequests()`, `SellerRequestResponse`, and the endpoints:
+  - `POST /api/v1/me/seller-request` (`SellerRequestController`);
+  - `GET /api/v1/admin/seller-requests`, `POST /api/v1/admin/seller-requests/{userId}/approve` and `.../reject` (`AdminSellerRequestController`).
+- **`SecurityConfig`:**
+  - `/api/v1/admin/**` needs `hasRole("ADMIN")`.
+  - A `JwtAuthenticationConverter` turns the access token's `role` claim into the authority `ROLE_ADMIN` or `ROLE_USER`. Without it, Spring only reads the `scope` claim and nobody would ever have `ROLE_ADMIN`.
+- **`AdminBootstrap`:** at startup, the account whose email matches `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` becomes `ADMIN` (`User.makeAdmin()`). No admin password exists anywhere, in Git or out of it.
+- `AccountResponse` (`/auth/me`, sign-in) now includes `sellerStatus`.
+- **Tests:**
+  - `TestUsers` creates approved sellers, admins, and users in any status;
+  - the existing tests that create auctions now use approved sellers;
+  - 5 new tests in `SellerApprovalIntegrationTest` are already enabled: the queue is admin-only (`401` without a token, `403` for a `USER`), a user can't approve anyone, the queue is oldest first, a new admin needs a new token, and asking needs sign-in;
+  - `AdminBootstrapTest` (3 tests).
+- **Frontend:**
+  - **Sell an item** goes to `/auctions/new` for approved sellers and to a new `/become-a-seller` page for everyone else. That page shows the status, offers **Ask to become a seller** when allowed, and checks for the admin's decision every 15 seconds while the request is pending.
+  - Admins get a **Seller requests** link to `/admin/seller-requests`, with Approve and Reject.
+  - `/auctions/new` sends unapproved users to `/become-a-seller`.
+  - `canSell` and `sellerStatusCopy` (`features/seller/sellerStatus.ts`, 3 tests), and `session.updateAccount` (1 test), so the header updates after an approval without signing in again.
+
+**Tests:** remove `@Disabled("CHALLENGE 11e ...")` from:
+
+- `UserSellerStatusTest` (13 unit tests):
+  - asking from `NONE` or `REJECTED` gives `PENDING` and records when;
+  - asking while `PENDING` gives `422 SELLER_REQUEST_ALREADY_PENDING` and keeps the original time;
+  - asking while `APPROVED` gives `422 ALREADY_A_SELLER`;
+  - approve and reject work only from `PENDING` (otherwise `422 SELLER_REQUEST_NOT_PENDING`, nothing changes);
+  - the whole cycle: ask, rejected, ask again, approved.
+- `AuctionServiceTest.SellerApproval` (5 tests):
+  - `NONE`, `PENDING` and `REJECTED` get `403 SELLER_NOT_APPROVED`, and nothing is saved;
+  - the seller check comes before the time rules;
+  - an unknown seller is still `404`.
+- `SellerApprovalIntegrationTest.Challenge11e` (7 tests over HTTP): ask and appear in the queue; ask twice; create without approval (`403`); approve then create (`201`, and `/auth/me` says `APPROVED`); reject then ask again; approve a user who never asked (`422`); approve an unknown user (`404`).
+
+**Run:** `cd backend; .\mvnw.cmd test -Dtest="UserSellerStatusTest,AuctionServiceTest,SellerApprovalIntegrationTest"`, then the full suite.
+
+**Try it:**
+
+1. Make yourself admin. Stop the backend in terminal 1, then start it with your email (the one you sign in with):
+
+   ```powershell
+   $env:BIDDLY_BOOTSTRAP_ADMIN_EMAIL = "<your email>"; $env:GOOGLE_CLIENT_ID = "<your client id>"; .\mvnw.cmd spring-boot:run
+   ```
+
+   The log says `Made account <id> an admin`. Sign out and in again, or wait for the next refresh: the role is in the access token.
+2. Register a second account in a private window and click **Sell an item**. You land on **Become a seller**. Ask.
+3. Back in your admin window, open **Seller requests** and approve. Within 15 seconds the second window shows **You're a seller**, and **Sell an item** opens the form.
+4. Try the server without the UI: as a user who isn't approved, POST to `/api/v1/auctions` from the browser console or curl. Expect `403 SELLER_NOT_APPROVED`.
+5. Look at the statuses:
+
+   ```powershell
+   "SELECT id, email, role, seller_status, seller_requested_at FROM users ORDER BY id;" | docker exec -i biddly-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   ```
+
+### Acceptance criteria
+
+- **Asking (US-33):** `NONE` or `REJECTED` becomes `PENDING` with `seller_requested_at` = now (from the `Clock`). `200` with the `SellerRequestResponse`. Asking while `PENDING` is `422 SELLER_REQUEST_ALREADY_PENDING`; while `APPROVED`, `422 ALREADY_A_SELLER`.
+- **Deciding (US-43):** only `PENDING` can be approved or rejected; otherwise `422 SELLER_REQUEST_NOT_PENDING` and nothing changes. An unknown user is `404`. Only admins reach these endpoints at all.
+- **Selling (R32):** `createAuction` finds the seller **first** and refuses anyone not `APPROVED` with `403 SELLER_NOT_APPROVED`, before any `422` time rule. Nothing is saved.
+- Bidding is unchanged: any active account can bid.
+- The 195 tests that already pass keep passing.
+
+### Learn first
+
+- [authentication.md section 12](authentication.md#12-authorization-what-each-user-may-do), about roles, the role claim and seller status.
+- **`hasRole("ADMIN")` vs `hasAuthority("ROLE_ADMIN")`:** they're the same check. Where does the `ROLE_` prefix come from in our setup?
+- **Where the role and the seller status are read:** the role is read from the **token**, but the seller status from the **database**. Run `aNewAdminNeedsANewToken` and work out why the old token is still refused.
+- **Guard clauses on the entity:** reread `Auction.publish` and `Auction.cancel` from Challenge 5. The seller-status methods follow the same pattern.
+
+### Questions to answer in your PR description
+
+1. The frontend already hides **Sell an item** from unapproved users. Why does `createAuction` still have to check, and how would someone get past the UI?
+2. `/api/v1/admin/**` is protected by a URL rule, while "only the seller may publish" is checked in `AuctionService`. Why can't the ownership rule be a URL rule too?
+3. The role is in the access token, but the seller status is read from the database on every `createAuction`. What would go wrong if we put `sellerStatus` in the token too? And what does it cost us that the role *is* in the token?
+4. Why does `createAuction` refuse unapproved users **before** checking the start time? What would a `422 START_TIME_IN_PAST` tell a user who may not sell at all?
+5. Why do the status moves live on `User` and not in `SellerService`? Name one more caller that would otherwise have to repeat the rules.
+6. `AdminBootstrap` makes an admin from an email in the environment. Why is that safer than a seeded `admin@biddly.dev` with a known password? What must be true about that email account for it to be safe?
+
+Hint 1
+
+The `User` methods are three or four lines each: check `sellerStatus`, throw `new BusinessRuleException(code, message)`, otherwise set the field. `requestSellerAccess` sets two fields.
+
+Hint 2
+
+`SellerService`: `userRepository.findById(userId).orElseThrow(() -> new ResourceNotFoundException("User", userId))`, call the method on the user, and return `SellerRequestResponse.from(user)`. No `save` needed: the method is `@Transactional`, and JPA writes the change to a managed entity when the transaction commits. (Where have you seen that before?)
+
+Hint 3
+
+`createAuction`: move the existing `findById(sellerId)` line to the top, and add one `if` on `seller.getSellerStatus()` right after it. If `checksTheSellerStatusBeforeTheTimeWindow` fails with `START_TIME_IN_PAST`, the time check still runs first.

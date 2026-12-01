@@ -1,9 +1,13 @@
+/** Mirrors com.biddly.user.SellerStatus (R32). */
+export type SellerStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED'
+
 /** Mirrors com.biddly.auth.dto.AccountResponse. */
 export interface Account {
   id: number
   displayName: string
   email: string
   role: 'USER' | 'ADMIN'
+  sellerStatus: SellerStatus
   createdAt: string
 }
 

@@ -9,11 +9,14 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Deny by default (R29): only the paths listed as public work without an access token; everything else, including
- * any endpoint added later, needs one. Who may change which auction (R1) is decided in the services, not here.
+ * any endpoint added later, needs one. /api/v1/admin/** also needs the ADMIN role (R32). Who may change which
+ * auction (R1) is decided in the services, not here.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -34,15 +37,31 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auctions/**", "/api/v1/categories/**").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/error").permitAll()
+                        // R32: approving sellers is for admins. A signed-in USER gets 403 FORBIDDEN here.
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(jsonSecurityErrors)
                         .accessDeniedHandler(jsonSecurityErrors))
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .jwt(Customizer.withDefaults())
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(roleFromToken()))
                         .authenticationEntryPoint(jsonSecurityErrors)
                         .accessDeniedHandler(jsonSecurityErrors))
                 .build();
+    }
+
+    /**
+     * Our access tokens carry {@code "role": "ADMIN"} or {@code "USER"} (JwtService). Spring's default reads the OAuth
+     * {@code scope} claim instead, so without this every user would have no authorities and hasRole would never match.
+     * The role is as fresh as the access token: a promotion shows up after the next refresh, at most 15 minutes.
+     */
+    private static JwtAuthenticationConverter roleFromToken() {
+        var authorities = new JwtGrantedAuthoritiesConverter();
+        authorities.setAuthoritiesClaimName("role");
+        authorities.setAuthorityPrefix("ROLE_");
+        var converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(authorities);
+        return converter;
     }
 
     /** BCrypt with Spring's default cost of 10: about 100 ms per hash on a laptop. */

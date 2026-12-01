@@ -9,6 +9,8 @@ import Typography from '@mui/material/Typography'
 import { NavLink, Outlet } from 'react-router'
 
 import { useAuth, useSignOut } from '../../features/auth/hooks'
+import type { Account } from '../../features/auth/types'
+import { canSell } from '../../features/seller/sellerStatus'
 import { BrandLogo } from '../BrandLogo'
 import { ColorModeToggle } from '../ColorModeToggle'
 
@@ -19,6 +21,12 @@ const navItems = [
   { to: '/auctions', label: 'Live auctions', end: false },
 ]
 const signedInNavItems = [...navItems, { to: '/me/bids', label: 'My bids', end: false }]
+const adminNavItems = [...signedInNavItems, { to: '/admin/seller-requests', label: 'Seller requests', end: false }]
+
+function navItemsFor(account: Account | null) {
+  if (!account) return navItems
+  return account.role === 'ADMIN' ? adminNavItems : signedInNavItems
+}
 
 /** Nothing while the session is being restored, so the header doesn't flash "Sign in" for a signed-in user. */
 function AccountActions() {
@@ -69,7 +77,7 @@ export function AppLayout() {
           <Toolbar disableGutters sx={{ gap: 3 }}>
             <BrandLogo />
             <Stack direction="row" spacing={0.5} component="nav" sx={{ display: { xs: 'none', sm: 'flex' } }}>
-              {(account ? signedInNavItems : navItems).map((item) => (
+              {navItemsFor(account).map((item) => (
                 <Button
                   key={item.to}
                   component={NavLink}
@@ -88,7 +96,7 @@ export function AppLayout() {
             <Box sx={{ flexGrow: 1 }} />
             <ColorModeToggle />
             <AccountActions />
-            <Button variant="contained" startIcon={<AddRounded />} component={NavLink} to="/auctions/new">
+            <Button variant="contained" startIcon={<AddRounded />} component={NavLink} to={canSell(account) ? '/auctions/new' : '/become-a-seller'}>
               Sell an item
             </Button>
           </Toolbar>

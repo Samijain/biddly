@@ -82,6 +82,14 @@ export async function signInWithGoogle(idToken: string): Promise<Account> {
   return response.account
 }
 
+/**
+ * A fresher copy of the signed-in account, say after an admin approved it as a seller. The access token is left
+ * alone: a new role only reaches the server with the next refresh.
+ */
+export function updateAccount(account: Account) {
+  if (state.status === 'signedIn' && state.account?.id === account.id) setState({ status: 'signedIn', account })
+}
+
 /** Signed out locally even if the server can't be reached; the cookie then simply expires. */
 export async function signOut(): Promise<void> {
   try {
