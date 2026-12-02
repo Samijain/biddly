@@ -948,7 +948,7 @@ The tests don't need any of this. You need it only to click the real button.
    - Copy the **client ID** (it ends in `.apps.googleusercontent.com`). Ignore the client secret; this flow never uses it.
 4. Give the client ID to both apps. **Neither file is committed**; both are covered by `.gitignore`.
    - Frontend: create `frontend/.env.local` with `VITE_GOOGLE_CLIENT_ID=<your client id>`, then restart `npm run dev`.
-   - Backend: set it in the terminal that runs Spring Boot, then restart it.
+   - Backend: create `backend/.env.local` with `GOOGLE_CLIENT_ID=<your client id>`, then restart Spring Boot. The `dev` profile reads it, so it survives restarts. A variable set in the terminal also works and wins over the file:
 
      ```powershell
      $env:GOOGLE_CLIENT_ID = "<your client id>"; .\mvnw.cmd spring-boot:run

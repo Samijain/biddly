@@ -64,6 +64,9 @@ spring:
   config:
     activate:
       on-profile: dev
+    # Your local settings, like frontend/.env.local: lines such as GOOGLE_CLIENT_ID=... in backend/.env.local, which
+    # Git ignores. A variable set in the terminal still wins. Missing file is fine.
+    import: optional:file:./.env.local[.properties]
   flyway:
     locations: classpath:db/migration,classpath:db/seed
   jpa:

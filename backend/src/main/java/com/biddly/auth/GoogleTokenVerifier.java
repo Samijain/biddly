@@ -2,6 +2,8 @@ package com.biddly.auth;
 
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -19,6 +21,9 @@ public class GoogleTokenVerifier {
 
     /** Google uses both forms. */
     static final Set<String> ISSUERS = Set.of("https://accounts.google.com", "accounts.google.com");
+
+    /** The browser always gets the same vague 401; the log says which check failed. Never log the token itself. */
+    private static final Logger log = LoggerFactory.getLogger(GoogleTokenVerifier.class);
 
     private final JwtDecoder decoder;
     private final String clientId;
@@ -54,13 +59,19 @@ public class GoogleTokenVerifier {
         try{
             jwt = decoder.decode(idToken);
         }catch(JwtException ex){
+            log.warn("Google token refused: {}", ex.getMessage());
             throw invalidGoogleToken();
         }
         String name = jwt.getClaimAsString("name");
         String email = jwt.getClaimAsString("email");
-        boolean check = ISSUERS.contains(jwt.getClaimAsString("iss")) && jwt.getAudience().contains(clientId) && Boolean.valueOf(jwt.getClaimAsString("email_verified")) == true;
-        if(!check)
+        String refusal = !ISSUERS.contains(jwt.getClaimAsString("iss")) ? "issuer " + jwt.getClaimAsString("iss")
+                : !jwt.getAudience().contains(clientId) ? "audience " + jwt.getAudience() + " is not our client ID '" + clientId + "'"
+                : !Boolean.parseBoolean(jwt.getClaimAsString("email_verified")) ? "email not verified"
+                : null;
+        if (refusal != null) {
+            log.warn("Google token refused: {}", refusal);
             throw invalidGoogleToken();
+        }
         return new GoogleIdentity(jwt.getClaimAsString("sub"), email, name != null ? name : email.substring(0, email.indexOf('@')));
     }
 
