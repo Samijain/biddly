@@ -289,11 +289,11 @@ Every request goes through the same filter chain. The URL rules in `SecurityConf
 
 | Without a token | Rule |
 |---|---|
-| `GET /api/v1/auctions/**`, `GET /api/v1/categories/**` | Public: browsing, including the bid history |
+| `GET /api/v1/auctions/**`, `GET /api/v1/categories/**` | Public: browsing, including the bid history. A token is optional here: the seller sends one to see their own draft (R33) |
 | `/api/v1/auth/**` except `/me` | Public: register, login, refresh, logout use the cookie or nothing |
 | `/actuator/health/**`, `/actuator/info`, `/error` | Public |
 | `/api/v1/admin/**` | Signed in **and** `ROLE_ADMIN` (`hasRole("ADMIN")`), otherwise `401` or `403 FORBIDDEN` |
-| **Anything else** (create, edit, publish, cancel, bid, `/me`, `/me/bids`, and any endpoint added later) | `401`: `anyRequest().authenticated()` |
+| **Anything else** (create, edit, publish, cancel, bid, `/me`, `/me/bids`, `/me/auctions`, and any endpoint added later) | `401`: `anyRequest().authenticated()` |
 
 ```mermaid
 flowchart TD
@@ -356,6 +356,7 @@ sequenceDiagram
 - `auth/CurrentUser.id(jwt)` is `Long.valueOf(jwt.getSubject())`. The `sub` claim can't be changed without breaking the signature.
 - `createAuction(request, sellerId)`, `updateAuction(id, request, userId)`, `publishAuction(id, userId)`, `cancelAuction(id, userId)` and `placeBid(auctionId, request, bidderId, key)` all get the caller this way.
 - **Ownership (R1):** update, publish and cancel compare the auction's seller id with `userId`. Someone else gets `403 NOT_AUCTION_OWNER`, checked after the `404` and before every `422` rule, so a stranger learns nothing about the auction's state.
+- **Private drafts (R33):** `GET /api/v1/auctions/{id}` is public, so `@AuthenticationPrincipal Jwt` is `null` for a visitor. The controller passes `jwt == null ? null : CurrentUser.id(jwt)` to `getById(id, viewerId)`, which answers `404` for a draft unless the viewer is its seller.
 - **Why not in `SecurityConfig`?** A URL rule only sees the path and the token. Whether auction 5 belongs to user 7 needs the database, so it belongs in the service.
 
 ---
@@ -524,10 +525,12 @@ sequenceDiagram
 
 ### 9.4 Protected pages
 
-`features/auth/components/RequireAuth.tsx` wraps `/auctions/new`, `/auctions/:id/edit` and `/me/bids` (US-31):
+`features/auth/components/RequireAuth.tsx` wraps `/auctions/new`, `/auctions/:id/edit`, `/me/bids`, `/me/auctions`, `/become-a-seller` and `/admin/seller-requests` (US-31):
 - while the session is being restored: a spinner, so a signed-in user isn't bounced to sign-in;
 - signed out: redirect to `/sign-in` with `state.from`, and the sign-in page goes back there afterwards;
 - signed in: the page.
+
+`features/auth/components/RedirectIfSignedIn.tsx` is the opposite, for `/sign-in` and `/register`: a signed-in user who opens them, by typing the URL or with the back button, goes to `state.from` or `/auctions`. That's the same target the sign-in page picks after signing in, so the two redirects agree. While the session is being restored it shows the spinner, so the form doesn't flash.
 
 The bid panel says **Sign in to bid** when signed out, and seller buttons show only for the seller. All of this is for a nicer UI, not security: the API refuses the same requests without a token, and (after 11c) from the wrong user.
 
@@ -562,7 +565,7 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Sign-in **timing**: an unknown email answers in about 1 ms, a wrong password in about 100 ms | Sign-up already leaks the same thing | Run `matches` against a dummy hash when no user is found |
 | Two **tabs** refreshing at the same moment look like theft, and both are signed out | Rare (it can happen after a laptop wakes up) | A short grace period after rotation, or tabs taking turns with the Web Locks API |
 | An access token can't be cancelled before it expires | Short lifetime (15 minutes) | A deny list, at the cost of a lookup on every request |
-| `GET /api/v1/auctions?status=DRAFT` lists everyone's drafts, to anyone | Browsing is public, and drafts hold nothing secret yet | Show drafts only to their seller, for example `GET /api/v1/me/auctions` |
+| Publishing, editing or bidding on someone else's draft answers `403` or `422`, not `404`, so it shows an unpublished auction has that id | Its contents stay hidden (R33); only the id is revealed | Answer `404` for "not yours and still a draft" in those methods too |
 | Production must set `SPRING_PROFILES_ACTIVE` | `spring.profiles.default: dev` is convenient locally | Without a profile the dev key would sign tokens, so the deployment must set one |
 | A removed admin keeps admin access for up to 15 minutes | The role is in the access token, and demoting isn't even possible yet | Read the role from the database for admin endpoints, or end the user's sessions when the role changes |
 
@@ -589,6 +592,7 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | A Google ID token used as a Biddly access token | The resource server's decoder accepts only HS256 with `JWT_SECRET` and issuer `biddly`; the Google decoder is not a bean |
 | A user calls the admin endpoints directly, skipping the hidden UI (11e) | `hasRole("ADMIN")` on `/api/v1/admin/**`; the UI hides the link only for tidiness |
 | An unapproved user posts to `/api/v1/auctions` directly (11e) | `createAuction` reads the seller status from the database: `403 SELLER_NOT_APPROVED` (R32) |
+| Reading someone else's unpublished draft by guessing ids or `?status=DRAFT` | `404` for a draft unless you're its seller (R33); the public list refuses `DRAFT` and `CANCELLED` with `400 STATUS_NOT_PUBLIC` (R34) |
 | A seeded admin with a known password | There is none: `AdminBootstrap` promotes an account its owner already created, by the email in `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` |
 
 ---
@@ -607,6 +611,9 @@ These are accepted for now and also recorded in [business-rules.md](business-rul
 | Asking to sell, approving and rejecting (R32, US-33) | ✅ Guard clauses on `User`; a wrong move is `422` | 11e |
 | Only approved sellers create auctions (R32) | ✅ `createAuction` checks first: `403 SELLER_NOT_APPROVED` | 11e |
 | A suspended account can't sign in | ✅ `403 ACCOUNT_SUSPENDED` | 11b |
+| Only the seller sees a draft (R33) | ✅ `getById` answers `404` to anyone else; the public list never shows drafts (R34) | 2026-12-01 |
+| Admins see every auction, drafts included (R35) | ✅ `GET /api/v1/admin/auctions` behind `hasRole("ADMIN")`; `getById` lets `CurrentUser.isAdmin(jwt)` through. Seeing only: R1 still blocks managing others' auctions | 2026-12-02 |
+| "My auctions" shows only your own auctions (US-15) | ✅ `GET /api/v1/me/auctions`, filtered by the token's user | 2026-12-01 |
 
 **Authentication vs authorization:**
 - **401 Unauthorized** really means "*unauthenticated*": we don't know who you are.
@@ -647,6 +654,7 @@ The seller status is **not** in the token, so an approval takes effect on the ve
 | CORS (also for preflights) | `configuration/CorsConfig.java` | - |
 | The caller's id | `auth/CurrentUser.java` | - |
 | Ownership (R1), "My bids" | `auction/AuctionService.java`, `bid/BidService.java`, `bid/MyBidsController.java` | `pages/MyBidsPage.tsx` |
+| Private drafts (R33), "My auctions", public statuses (R34), "All auctions" (R35) | `auction/AuctionService.java` (`getById`, `listMine`, `listAll`, `PUBLIC_STATUSES`), `auction/MyAuctionsController.java`, `auction/AdminAuctionController.java`, `isAdmin` in `auth/CurrentUser.java` | `features/auctions/components/AuctionOverview.tsx`, `pages/MyAuctionsPage.tsx`, `pages/AllAuctionsPage.tsx`, `pages/AuctionsPage.tsx` |
 | Protected pages | - | `features/auth/components/RequireAuth.tsx`, `app/router.tsx` |
 | Roles from the token, admin URL rule (11e) | `roleFromToken()` in `configuration/SecurityConfig.java` | `navItemsFor` in `components/layout/AppLayout.tsx` |
 | Seller approval (11e) | `user/User.java`, `seller/SellerService.java`, `seller/SellerRequestController.java`, `seller/AdminSellerRequestController.java`, the check in `auction/AuctionService.createAuction` | `features/seller/`, `pages/BecomeSellerPage.tsx`, `pages/AdminSellerRequestsPage.tsx`, `updateAccount` in `features/auth/session.ts` |
@@ -661,7 +669,7 @@ The seller status is **not** in the token, so an approval takes effect on the ve
 | Test tokens | `test/.../auth/AccessTokens.java`; fake Google tokens: `test/.../auth/GoogleTestTokens.java` | - |
 | Who is signed in | `@AuthenticationPrincipal Jwt` | `useAuth()` in `features/auth/hooks.ts` |
 | Tables | `V4__add_user_role.sql`, `V5__create_refresh_tokens.sql`, `V6__add_google_subject.sql`, `V7__add_seller_status.sql` | - |
-| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`), `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`), `biddly.admin.bootstrap-email` (`BIDDLY_BOOTSTRAP_ADMIN_EMAIL`) | `vite.config.ts` proxy; `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local` |
+| Settings | `application.yml`: `biddly.auth.jwt.secret` (`JWT_SECRET`), `biddly.auth.cookie-secure` (`COOKIE_SECURE`), `biddly.auth.google.client-id` (`GOOGLE_CLIENT_ID`, in dev also from `backend/.env.local`), `biddly.admin.bootstrap-email` (`BIDDLY_BOOTSTRAP_ADMIN_EMAIL`) | `vite.config.ts` proxy; `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local` |
 
 ---
 
@@ -683,3 +691,6 @@ Then change the "Current state" line at the top.
 | 2026-11-25 | 11e set up: roles from the token, the admin URL rule, `AdminBootstrap`, section 12.1 (seller status) |
 | 2026-12-01 | 11e done: seller approval (R32, US-33, US-43) |
 | 2026-12-01 | Admins are approved sellers by default (`makeAdmin`, V8) |
+| 2026-12-01 | Drafts are private to their seller (R33), the public list allows only public statuses (R34), and `GET /api/v1/me/auctions` |
+| 2026-12-02 | Admins see every auction (R35): `GET /api/v1/admin/auctions`, drafts on the details page |
+| 2026-12-02 | `backend/.env.local` for the Google client ID in dev; `RedirectIfSignedIn` on the sign-in and register pages (section 9.4) |

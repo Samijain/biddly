@@ -3,20 +3,32 @@ import SearchOffRounded from '@mui/icons-material/SearchOffRounded'
 import Button from '@mui/material/Button'
 import Container from '@mui/material/Container'
 import Stack from '@mui/material/Stack'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
 import Typography from '@mui/material/Typography'
 import { useDeferredValue, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 
 import { EmptyState } from '../components/EmptyState'
 import { AuctionFilters } from '../features/auctions/components/AuctionFilters'
 import { AuctionGrid } from '../features/auctions/components/AuctionGrid'
 import { filterAuctions } from '../features/auctions/filterAuctions'
 import { useAuctions } from '../features/auctions/hooks'
-import type { AuctionFilter } from '../features/auctions/types'
+import type { AuctionFilter, AuctionStatus } from '../features/auctions/types'
 
 const initialFilter: AuctionFilter = { search: '', categorySlug: null, sort: 'ENDING_SOON' }
 
+/** The public statuses (R34). The tab lives in the URL, so "Upcoming" can be bookmarked or shared. */
+const tabs = [
+  { key: 'live', status: 'ACTIVE', title: 'Live auctions', count: (n: number) => `${n} auctions open for bidding right now` },
+  { key: 'upcoming', status: 'SCHEDULED', title: 'Upcoming auctions', count: (n: number) => `${n} auctions opening soon` },
+  { key: 'ended', status: 'COMPLETED', title: 'Ended auctions', count: (n: number) => `${n} auctions closed` },
+] as const satisfies readonly { key: string; status: AuctionStatus; title: string; count: (n: number) => string }[]
+
 export function AuctionsPage() {
-  const { data, isLoading, isError, error, refetch } = useAuctions('ACTIVE')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = tabs.find((t) => t.key === searchParams.get('tab')) ?? tabs[0]
+  const { data, isLoading, isError, error, refetch } = useAuctions(tab.status)
   const [filter, setFilter] = useState<AuctionFilter>(initialFilter)
   // Typing stays responsive: React filters with the "deferred" value when it has time.
   const deferredFilter = useDeferredValue(filter)
@@ -28,14 +40,24 @@ export function AuctionsPage() {
 
   return (
     <Container maxWidth="lg" sx={{ py: { xs: 4, md: 6 } }}>
-      <Stack spacing={1} sx={{ mb: 4 }}>
+      <Stack spacing={1} sx={{ mb: 3 }}>
         <Typography variant="h3" component="h1">
-          Live auctions
+          {tab.title}
         </Typography>
         <Typography color="text.secondary">
-          {data ? `${data.totalElements} auctions open for bidding right now` : 'Finding the best deals for you...'}
+          {data ? tab.count(data.totalElements) : 'Finding the best deals for you...'}
         </Typography>
       </Stack>
+
+      <Tabs
+        value={tab.key}
+        onChange={(_, key: string) => setSearchParams(key === 'live' ? {} : { tab: key })}
+        sx={{ mb: 3, borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Tab value="live" label="Live" />
+        <Tab value="upcoming" label="Upcoming" />
+        <Tab value="ended" label="Ended" />
+      </Tabs>
 
       <Stack spacing={4}>
         <AuctionFilters value={filter} onChange={setFilter} />

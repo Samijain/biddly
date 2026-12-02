@@ -1295,3 +1295,101 @@ Scores: Q1 4, Q2 0, Q3 3, Q4 2, Q5 2, Q6 0 (not answered); about 2 on average.
 - **Q6 (0):** a seeded admin with a password in a public repository is a default credential. The bootstrap holds no secret, only which account. It's safe only if the real owner registered that email *before* the variable takes effect. Biddly doesn't verify emails, so an attacker could register it first and be promoted (pre-hijacking again). Sign up first, preferably with Google, then set the variable and check the logged id.
 
 The thread: where does each fact live, and who can change it?
+
+---
+
+## Session 39 - 2026-12-02 - January 2027 demo auctions
+
+You asked for live auctions on the UI: almost every seeded auction had ended, leaving 1 live.
+
+**Why editing the old seed wouldn't have helped:** the first seed block only inserts when the `auctions` table is completely empty (`WHERE NOT EXISTS (SELECT 1 FROM auctions)`), and yours had 27 rows.
+
+**What I added:** a second block in `R__dev_seed_data.sql` with 18 auctions from Asha, Rohan and Meera, across all six categories:
+- **10 live:** `start_time` is an hour before the seed runs, and they end on different days, 3 to 28 January 2027, at 19:00 to 21:00 IST.
+- **8 scheduled:** they start at 10:00 IST on 2, 4, 6, 8, 10, 13, 16 and 19 January and run for 3 to 7 days. The scheduler from Challenge 9 starts and closes them on time.
+- Each row is guarded by `NOT EXISTS (... WHERE a.title = s.title)`, so the repeatable migration can run again without making copies.
+
+**How it was applied:** your running backend's DevTools restart re-ran the changed `R__` file at 18:30. The API now lists 11 `ACTIVE` (10 new and 1 older) and 8 `SCHEDULED` auctions.
+
+**Note:** the end dates are fixed, so after 28 January 2027 these auctions will all have ended. Shift the dates in the file then, and rename the titles or delete the old rows, because the title guard skips any title that already exists.
+
+---
+
+## Session 40 - 2026-12-02 - Browse every auction, "My auctions" and private drafts
+
+You noticed two gaps: only live auctions could be browsed, and a saved draft had no way back. You chose to have me build it, with drafts hidden from everyone but their seller.
+
+**Backend:**
+- `GET /api/v1/me/auctions` (`MyAuctionsController`, `AuctionService.listMine`): the caller's auctions in every status, newest first. One query, `findBySellerIdOrderByCreatedAtDescIdDesc`, with an `@EntityGraph` so the seller, category and leader come in the same query (no N+1). It isn't in the public URL list, so deny by default makes it `401` without a token.
+- **R33, private drafts:** `getById(id, viewerId)` filters a draft out unless the viewer is its seller, and the empty `Optional` becomes the same `404` as a missing id. A different status code (`403`) would tell a stranger "something is here". The endpoint stays public, so the controller passes `null` for a visitor.
+- **R34, public statuses:** `listByStatus` accepts only `SCHEDULED`, `ACTIVE` and `COMPLETED` (an `EnumSet`); anything else is `400 STATUS_NOT_PUBLIC`, through a new `BadRequestException`. It's a `400`, not an empty list, so a wrong call is loud.
+- Two older tests listed drafts publicly and read a draft anonymously; they now publish first or send the seller's token.
+
+**Frontend:**
+- `auctionDisplay.ts`: the card's price label and badge by status (ACTIVE keeps the countdown), and `groupByStatus` for "My auctions".
+- `AuctionsPage` tabs. The tab is a search parameter, so a refresh, the back button and a shared link keep it.
+- `MyAuctionsPage`: groups with drafts first, inline **Publish** (the existing `usePublishAuction`) and **Edit**. The query key `['auctions', 'mine', accountId]` sits under `['auctions']`, so every existing mutation refreshes it, and a different account never sees the cached list.
+- The header shows **My auctions** to approved sellers (admins included).
+
+**Checked:** 237/237 backend, 45/45 frontend, lint and type check clean. Against your running backend: `?status=DRAFT` gives 400, a visitor reading draft 3 gets 404, Asha gets 200 and her 27 auctions (2 drafts) from `/me/auctions`.
+
+**Left open (documented in business-rules):** publishing, editing or bidding on someone else's draft still answers `403` or `422`, which shows that an unpublished auction has that id, though not what's in it.
+
+**Follow-up, tidier header:** with My auctions added, an admin's header held nine items and the labels wrapped. Now the bar keeps only the browsing links (Home and Auctions, renamed from "Live auctions" since the page has tabs). The personal pages and Sign out live in an account menu: an avatar with the user's initial, the name (hidden on phones) and a dropdown that shows the name and email. On phones the bar hides the nav links, so the menu lists Home and Auctions there too, and **Sell an item** shrinks to its "+" icon so it no longer runs off the edge. The extra Sell button on My auctions was dropped because the header already has one. Checked in the browser at desktop width and at 375 px.
+
+---
+
+## Session 41 - 2026-12-02 - Google sign-in always refused
+
+**Symptom:** every Google sign-in answered `401 INVALID_GOOGLE_TOKEN`, "Google sign-in failed. Please try again."
+
+**Finding the cause:** that one message covers five checks on purpose (R30), so the response alone can't say which failed.
+- Google's public keys: a small Java program on the same JDK fetched `https://www.googleapis.com/oauth2/v3/certs` with HTTP 200, so the network and certificates were fine.
+- The client ID: `application.yml` reads it only from `GOOGLE_CLIENT_ID`, with an empty default. The variable isn't set for your Windows user, and today's backend was started without it. An empty client ID means the audience check (`aud` contains our client ID) refuses every real token.
+
+**Fix:**
+- The `dev` profile imports `optional:file:./.env.local[.properties]`, so `backend/.env.local` works like `frontend/.env.local`. I created it with the same client ID; `*.local` keeps it out of Git. Tests (profile `test`) and production never read it, and a terminal variable still wins.
+- `GoogleConfig` warns at startup when the client ID is empty.
+- `verify` logs the reason for a refusal: the decoder's message, the wrong issuer, the audience versus our client ID, or "email not verified". The browser still gets the one vague 401, and the token itself is never logged.
+
+**Slip on the way:** the first version added a second `spring.config` key to the dev section, which already had `spring.config.activate`. YAML refuses duplicate keys, so the test context failed to load; merged into one key. 21/21 Google tests pass.
+
+**Lesson:** a deliberately vague error for the caller needs a precise one in the server log, or it can't be debugged.
+
+**Follow-up, sign-in page while signed in:** typing `/sign-in` or `/register` showed the forms to a signed-in user. `RedirectIfSignedIn`, the mirror of `RequireAuth`, now wraps both routes and sends a signed-in user to `state.from` or `/auctions`, the same target `SignInPage` uses after signing in, so the two redirects can't disagree. It waits out the session restore with the spinner. Registering doesn't sign you in, so the "account created" message still shows. Checked in the browser: signed in, both URLs land on `/auctions`; signed out, `/me/auctions` goes to sign-in and comes back after signing in. Like `RequireAuth`, this only tidies the UI; nothing on the server depends on it.
+
+---
+
+## Session 42 - 2026-12-02 - All auctions for admins, and the winner on ended auctions
+
+You asked for an admin's "My auctions" to show every auction, and for ended auctions to show the winner.
+
+**Backend:**
+- `GET /api/v1/admin/auctions` (`AdminAuctionController`, `AuctionService.listAll`): one query with the same `@EntityGraph` as "My auctions". The existing `/api/v1/admin/**` rule already limits it to `ADMIN`, so there's no role check in the controller.
+- **R35:** `getById(id, viewerId, viewerIsAdmin)` lets admins open any draft; otherwise the "All auctions" links to other sellers' drafts would 404. `CurrentUser.isAdmin(jwt)` reads the signed `role` claim, the same source as the URL rule.
+- **Seeing isn't managing:** R1 is unchanged, so an admin still gets `403 NOT_AUCTION_OWNER` publishing someone else's draft. The UI shows Edit and Publish only on their own drafts.
+- 3 tests in `AuctionVisibilityIntegrationTest`.
+
+**Frontend:**
+- `AuctionOverview` holds what "My auctions" had, plus a seller line and a "can manage" check. `MyAuctionsPage` and `AllAuctionsPage` are thin wrappers, each calling its own query hook, so no hook is called conditionally.
+- The query key `['auctions', 'everyone', accountId]` includes the account. Signing out doesn't clear the cache, so without the id a second account in the same tab could briefly get the admin's cached list.
+- `WinnerChip`: a green trophy chip, "Won by <name>", for a `COMPLETED` auction with a leader (R7), and nothing when it closed without bids (R8). On cards it replaces the "+₹ min" increment, which means nothing once bidding is over.
+- An admin's menu shows All auctions instead of My auctions; their own auctions are in it, with the same buttons.
+
+**Checked:** against your running backend, with a 5-minute admin token signed with the public dev key: 46 auctions from 4 sellers; an admin opens Anmol's draft; Asha gets 403. In the browser, the Ended tab shows "Won by Rohan Bidder" and "Won by Samyak". I couldn't sign in to your admin account, so look at the All auctions page yourself.
+
+---
+
+## Session 43 - 2026-12-02 - Publishing after the planned start
+
+**Your question:** auction 47 was created at 18:47 IST with a start of 18:56, and published at 19:47. It went live straight away. Is that right?
+
+**Yes, by R15 and R16:** publish refuses only a non-draft or an auction whose end time has passed; a start time that has arrived means `ACTIVE`. R14 ("start not in the past") belongs to create and edit, when the seller is choosing times.
+
+**What it exposed:**
+- The stored start time (18:56) said bidding opened 51 minutes before it really did.
+- R24's 10-minute minimum was never checked at publish, so a draft published 2 minutes before its end would have been live for 2 minutes.
+
+**Fix (you chose it; I built it), R36:** a late publish sets `startTime = now`, keeps `endTime`, and refuses with `AUCTION_TOO_SHORT` if less than `Auction.MIN_LENGTH` remains. A refusal changes nothing. `MIN_LENGTH` moved onto `Auction`, because an entity can't reach a service's constant, and `AuctionService.MIN_LENGTH` points at it so both checks use one number. Exactly 10 minutes is allowed, matching create and edit.
+
+**Not changed:** auction 47 keeps its stored start of 18:56, since it was published under the old rule. 244/244 backend tests.

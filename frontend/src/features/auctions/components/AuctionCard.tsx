@@ -8,11 +8,14 @@ import Typography from '@mui/material/Typography'
 import { Link as RouterLink } from 'react-router'
 
 import { formatPrice } from '../../../lib/format'
+import { priceLabel, statusBadge } from '../auctionDisplay'
 import type { Auction } from '../types'
 import { AuctionImage } from './AuctionImage'
 import { Countdown } from './Countdown'
+import { WinnerChip } from './WinnerChip'
 
 export function AuctionCard({ auction }: { auction: Auction }) {
+  const badge = statusBadge(auction)
   return (
     <Card
       sx={(theme) => ({
@@ -34,7 +37,7 @@ export function AuctionCard({ auction }: { auction: Auction }) {
               <span />
             )}
             <Box sx={{ bgcolor: 'background.paper', borderRadius: 999 }}>
-              <Countdown endTime={auction.endTime} />
+              {badge === null ? <Countdown endTime={auction.endTime} /> : <Chip size="small" variant="outlined" label={badge} />}
             </Box>
           </Box>
         </Box>
@@ -45,15 +48,19 @@ export function AuctionCard({ auction }: { auction: Auction }) {
           <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
             <Box>
               <Typography variant="caption" color="text.secondary">
-                Current bid
+                {priceLabel(auction)}
               </Typography>
               <Typography variant="h6" component="p" sx={{ lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
                 {formatPrice(auction.currentPrice)}
               </Typography>
             </Box>
-            <Typography variant="caption" color="text.secondary">
-              +{formatPrice(auction.minimumIncrement)} min
-            </Typography>
+            {auction.status === 'COMPLETED' ? (
+              <WinnerChip auction={auction} />
+            ) : (
+              <Typography variant="caption" color="text.secondary">
+                +{formatPrice(auction.minimumIncrement)} min
+              </Typography>
+            )}
           </Stack>
         </CardContent>
       </CardActionArea>

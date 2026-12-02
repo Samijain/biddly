@@ -62,7 +62,10 @@ class AuctionApiIntegrationTest {
 
     @Test
     void listsAuctionsFilteredByStatus() {
-        assertThat(mvc.get().uri("/api/v1/auctions?status=DRAFT"))
+        draft.publish(Instant.now());
+        auctionRepository.save(draft);
+
+        assertThat(mvc.get().uri("/api/v1/auctions?status=SCHEDULED"))
                 .hasStatusOk()
                 .bodyJson()
                 .extractingPath("$.content[0].title").isEqualTo("Test lamp");
@@ -75,7 +78,8 @@ class AuctionApiIntegrationTest {
 
     @Test
     void returnsAuctionDetailsWithCurrentPriceEqualToStartingPrice() {
-        assertThat(mvc.get().uri("/api/v1/auctions/{id}", draft.getId()))
+        assertThat(mvc.get().uri("/api/v1/auctions/{id}", draft.getId())
+                .header(HttpHeaders.AUTHORIZATION, AccessTokens.bearer(jwtService, draft.getSeller())))
                 .hasStatusOk()
                 .bodyJson()
                 .extractingPath("$.currentPrice").isEqualTo(100.0);

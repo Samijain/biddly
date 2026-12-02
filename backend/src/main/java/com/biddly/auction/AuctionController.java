@@ -46,9 +46,13 @@ public class AuctionController {
         return auctionService.listByStatus(status, pageable);
     }
 
+    /** Public, but a token is still read when one is sent: the seller and admins may see a draft (R33). */
     @GetMapping("/{auctionId}")
-    AuctionResponse get(@PathVariable Long auctionId) {
-        return auctionService.getById(auctionId);
+    AuctionResponse get(@PathVariable Long auctionId, @AuthenticationPrincipal Jwt jwt) {
+        if (jwt == null) {
+            return auctionService.getById(auctionId, null, false);
+        }
+        return auctionService.getById(auctionId, CurrentUser.id(jwt), CurrentUser.isAdmin(jwt));
     }
 
     @PostMapping

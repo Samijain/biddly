@@ -25,6 +25,14 @@ public interface AuctionRepository extends JpaRepository<Auction, Long> {
     @EntityGraph(attributePaths = {"seller", "category", "leadingBidder"})
     Optional<Auction> findWithDetailsById(Long id);
 
+    /** One seller's auctions in every status, drafts included, newest first ("My auctions", R33). */
+    @EntityGraph(attributePaths = {"seller", "category", "leadingBidder"})
+    List<Auction> findBySellerIdOrderByCreatedAtDescIdDesc(Long sellerId);
+
+    /** Every auction, newest first, for the admins' "All auctions" (R35). Unpaged while the catalogue is small. */
+    @EntityGraph(attributePaths = {"seller", "category", "leadingBidder"})
+    List<Auction> findAllByOrderByCreatedAtDescIdDesc();
+
     /** Auctions in {@code status} whose start time has arrived, for the lifecycle job. */
     List<Auction> findByStatusAndStartTimeLessThanEqual(AuctionStatus status, Instant now);
 

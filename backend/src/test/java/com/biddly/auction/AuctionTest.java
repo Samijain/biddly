@@ -35,6 +35,49 @@ class AuctionTest {
     }
 
     @Test
+    void aLatePublishOpensBiddingNowAndMovesTheStartTime() {
+        var plannedEnd = NOW.plus(1, ChronoUnit.DAYS);
+        var auction = draft(NOW.minus(51, ChronoUnit.MINUTES), plannedEnd);
+
+        auction.publish(NOW);
+
+        assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+        assertThat(auction.getStartTime()).isEqualTo(NOW);
+        assertThat(auction.getEndTime()).isEqualTo(plannedEnd);
+    }
+
+    @Test
+    void aLatePublishStillNeedsTenMinutesOfBiddingLeft() {
+        var start = NOW.minus(1, ChronoUnit.HOURS);
+        var auction = draft(start, NOW.plus(9, ChronoUnit.MINUTES));
+
+        assertThatThrownBy(() -> auction.publish(NOW))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("AUCTION_TOO_SHORT");
+        assertThat(auction.getStatus()).isEqualTo(AuctionStatus.DRAFT);
+        assertThat(auction.getStartTime()).isEqualTo(start);
+    }
+
+    @Test
+    void aLatePublishWithExactlyTenMinutesLeftIsAllowed() {
+        var auction = draft(NOW.minus(1, ChronoUnit.HOURS), NOW.plus(10, ChronoUnit.MINUTES));
+
+        auction.publish(NOW);
+
+        assertThat(auction.getStatus()).isEqualTo(AuctionStatus.ACTIVE);
+    }
+
+    @Test
+    void anOnTimePublishKeepsTheStartTime() {
+        var start = NOW.plus(1, ChronoUnit.HOURS);
+        var auction = draft(start, NOW.plus(1, ChronoUnit.DAYS));
+
+        auction.publish(NOW);
+
+        assertThat(auction.getStartTime()).isEqualTo(start);
+    }
+
+    @Test
     void publishesDraftThatStartsLaterAsScheduled() {
         var auction = draft(NOW.plus(1, ChronoUnit.HOURS), NOW.plus(1, ChronoUnit.DAYS));
 

@@ -65,7 +65,7 @@ Open <http://localhost:5180>.
 | PostgreSQL | 5432 | Default |
 | pgAdmin | 5050 | Optional |
 
-Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`. Sign in with Google needs your own OAuth client ID in `GOOGLE_CLIENT_ID` (backend) and `VITE_GOOGLE_CLIENT_ID` in `frontend/.env.local`; without them the Google button is hidden. Setup steps: [Challenge 11d](docs/CHALLENGES.md#google-cloud-setup-once-about-10-minutes). To make yourself an admin, sign up, then start the backend with `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` set to your email; there is no admin password anywhere. Creating auctions needs an admin-approved seller (R32); the dev seed accounts are already approved.
+Override the backend port with `SERVER_PORT`; all backend settings can be overridden with environment variables (see `backend/src/main/resources/application.yml`). Outside the `dev` profile, `JWT_SECRET` (at least 32 bytes) is required: it signs the access tokens, and every backend copy needs the same one. In dev, the seed accounts (`asha@biddly.dev`, `rohan@biddly.dev`, `meera@biddly.dev`) use the password `biddly-demo`. Sign in with Google needs your own OAuth client ID twice: `GOOGLE_CLIENT_ID=<id>` in `backend/.env.local` (read by the `dev` profile, or set the variable in the terminal) and `VITE_GOOGLE_CLIENT_ID=<id>` in `frontend/.env.local`. Both files are ignored by Git. Without the frontend one the Google button is hidden; without the backend one every Google sign-in fails with `INVALID_GOOGLE_TOKEN`, and the backend log says so at startup. Setup steps: [Challenge 11d](docs/CHALLENGES.md#google-cloud-setup-once-about-10-minutes). To make yourself an admin, sign up, then start the backend with `BIDDLY_BOOTSTRAP_ADMIN_EMAIL` set to your email; there is no admin password anywhere. Creating auctions needs an admin-approved seller (R32); the dev seed accounts are already approved.
 
 ## Tests
 
@@ -79,8 +79,8 @@ cd frontend; npm run lint; npm run typecheck
 
 | Method | Path | Status |
 |---|---|---|
-| GET | `/api/v1/auctions?status=ACTIVE&page=0&size=20` | Done |
-| GET | `/api/v1/auctions/{id}` | Done |
+| GET | `/api/v1/auctions?status=ACTIVE&page=0&size=20` | Done (`SCHEDULED`, `ACTIVE` or `COMPLETED`; anything else is `400 STATUS_NOT_PUBLIC`, R34) |
+| GET | `/api/v1/auctions/{id}` | Done (a draft is `404` unless you're its seller or an admin, R33, R35) |
 | POST | `/api/v1/auctions` | Done (creates a `DRAFT`; the seller is the signed-in user, who must be an approved seller: `403 SELLER_NOT_APPROVED`, R32) |
 | PUT | `/api/v1/auctions/{id}` | Done (edits a `DRAFT`; owner only, `403 NOT_AUCTION_OWNER`) |
 | POST | `/api/v1/auctions/{id}/publish` | Done (`DRAFT` to `ACTIVE` or `SCHEDULED`; owner only) |
@@ -88,6 +88,8 @@ cd frontend; npm run lint; npm run typecheck
 | GET | `/api/v1/auctions/{id}/bids` | Done (newest first) |
 | POST | `/api/v1/auctions/{id}/bids` | Done (the bidder is the signed-in user; rules R3-R5; concurrent bids are serialised by a row lock) |
 | GET | `/api/v1/me/bids` | Done (auctions I've bid on, my highest bid, whether I'm leading; newest first) |
+| GET | `/api/v1/me/auctions` | Done (my auctions in every status, drafts included; newest first) |
+| GET | `/api/v1/admin/auctions` | Done (admins only: every auction in every status; newest first, R35) |
 | GET | `/api/v1/categories` | Done |
 | POST | `/api/v1/auth/register` | Done (BCrypt hash; `409 EMAIL_TAKEN`, `422 PASSWORD_TOO_LONG`) |
 | POST | `/api/v1/auth/login` | Done (access token in the body, refresh token in an `HttpOnly` cookie; `401 INVALID_CREDENTIALS`, `403 ACCOUNT_SUSPENDED`) |

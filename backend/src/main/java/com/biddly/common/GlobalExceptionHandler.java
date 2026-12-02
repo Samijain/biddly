@@ -32,6 +32,11 @@ public class GlobalExceptionHandler {
         return respond(HttpStatus.NOT_FOUND, ApiError.of("NOT_FOUND", ex.getMessage(), now()));
     }
 
+    @ExceptionHandler(BadRequestException.class)
+    ResponseEntity<ApiError> handleBadRequest(BadRequestException ex) {
+        return respond(HttpStatus.BAD_REQUEST, ApiError.of(ex.getCode(), ex.getMessage(), now()));
+    }
+
     @ExceptionHandler(BusinessRuleException.class)
     ResponseEntity<ApiError> handleBusinessRule(BusinessRuleException ex) {
         return respond(HttpStatus.UNPROCESSABLE_CONTENT, ApiError.of(ex.getCode(), ex.getMessage(), now()));

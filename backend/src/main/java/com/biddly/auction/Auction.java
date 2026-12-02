@@ -1,6 +1,7 @@
 package com.biddly.auction;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 
 import com.biddly.common.BusinessRuleException;
@@ -26,6 +27,9 @@ import jakarta.persistence.Version;
 @Entity
 @Table(name = "auctions")
 public class Auction {
+
+    /** R24: the shortest auction. Checked on create and edit, and again when a late publish opens bidding (R36). */
+    public static final Duration MIN_LENGTH = Duration.ofMinutes(10);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -109,8 +113,10 @@ public class Auction {
      * and cannot have the Clock injected.
      *   1. status is not DRAFT          -> BusinessRuleException("AUCTION_NOT_DRAFT", ...)
      *   2. endTime is not after now     -> BusinessRuleException("AUCTION_ALREADY_ENDED", ...)
-     *   3. startTime is not after now   -> status becomes ACTIVE
+     *   3. startTime is not after now   -> bidding opens now (R36): startTime becomes now, so it says when bidding
+     *      really opened, and the rest must still last MIN_LENGTH (R24) -> AUCTION_TOO_SHORT; status becomes ACTIVE
      *      otherwise                    -> status becomes SCHEDULED
+     * Refusals change nothing.
      */
     public void publish(Instant now) {
         if(!status.equals(AuctionStatus.DRAFT))
@@ -118,7 +124,16 @@ public class Auction {
         if(!endTime.isAfter(now))
             throw new BusinessRuleException("AUCTION_ALREADY_ENDED","Auction end time is not after now");
 
-        status= !startTime.isAfter(now) ? AuctionStatus.ACTIVE : AuctionStatus.SCHEDULED;
+        if (startTime.isAfter(now)) {
+            status = AuctionStatus.SCHEDULED;
+            return;
+        }
+        if (Duration.between(now, endTime).compareTo(MIN_LENGTH) < 0) {
+            throw new BusinessRuleException("AUCTION_TOO_SHORT",
+                    "Less than 10 minutes would be left for bidding. Move the end time later before publishing.");
+        }
+        startTime = now;
+        status = AuctionStatus.ACTIVE;
     }
 
     /**

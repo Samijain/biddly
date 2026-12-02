@@ -25,6 +25,18 @@ export async function fetchAuction(id: number): Promise<Auction> {
   return http<Auction>(`/api/v1/auctions/${id}`)
 }
 
+/** The signed-in seller's own auctions in every status, drafts included (R33). */
+export async function fetchMyAuctions(): Promise<Auction[]> {
+  if (useMocks) return []
+  return http<Auction[]>('/api/v1/me/auctions')
+}
+
+/** Every seller's auctions in every status. Admins only (R35); anyone else gets 403. */
+export async function fetchAllAuctions(): Promise<Auction[]> {
+  if (useMocks) return mockAuctions
+  return http<Auction[]>('/api/v1/admin/auctions')
+}
+
 export async function createAuction(input: AuctionInput): Promise<Auction> {
   if (useMocks) throw new Error('Creating auctions needs the real backend. Run `npm run dev` instead of `npm run dev:mock`.')
   // No sellerId: the server takes the seller from the access token (R29).

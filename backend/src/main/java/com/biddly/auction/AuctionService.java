@@ -3,7 +3,10 @@ package com.biddly.auction;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.biddly.category.Category;
 import com.biddly.common.ForbiddenException;
@@ -19,6 +22,7 @@ import com.biddly.category.CategoryRepository;
 import com.biddly.common.PageResponse;
 import com.biddly.common.ResourceNotFoundException;
 import com.biddly.user.UserRepository;
+import com.biddly.common.BadRequestException;
 import com.biddly.common.BusinessRuleException;
 
 @Service
@@ -26,7 +30,7 @@ import com.biddly.common.BusinessRuleException;
 public class AuctionService {
 
     /** R24. "4 months" is a fixed 120 days, because calendar months differ in length. */
-    static final Duration MIN_LENGTH = Duration.ofMinutes(10);
+    static final Duration MIN_LENGTH = Auction.MIN_LENGTH;
     static final Duration MAX_LENGTH = Duration.ofDays(120);
 
     private final AuctionRepository auctionRepository;
@@ -44,17 +48,47 @@ public class AuctionService {
         this.clock = clock;
     }
 
+    /** R34: what anyone may browse. Drafts are private (R33); cancelled auctions are of no use to bidders. */
+    static final Set<AuctionStatus> PUBLIC_STATUSES = EnumSet.of(AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE, AuctionStatus.COMPLETED);
+
     public PageResponse<AuctionResponse> listByStatus(AuctionStatus status, Pageable pageable) {
+        if (!PUBLIC_STATUSES.contains(status)) {
+            throw new BadRequestException("STATUS_NOT_PUBLIC",
+                    "Only SCHEDULED, ACTIVE and COMPLETED auctions can be listed. Your own drafts are at /api/v1/me/auctions.");
+        }
         var now = clock.instant();
         return PageResponse.from(
                 auctionRepository.findByStatus(status, pageable),
                 auction -> auctionMapper.toResponse(auction, now));
     }
 
-    public AuctionResponse getById(Long id) {
+    /**
+     * R33: a draft is visible to its seller and to admins only. Everyone else gets the same 404 as for an id that
+     * doesn't exist, so nobody can even learn that the draft is there. {@code viewerId} is null for a visitor who
+     * isn't signed in.
+     */
+    public AuctionResponse getById(Long id, Long viewerId, boolean viewerIsAdmin) {
         return auctionRepository.findWithDetailsById(id)
+                .filter(auction -> auction.getStatus() != AuctionStatus.DRAFT || viewerIsAdmin
+                        || auction.getSeller().getId().equals(viewerId))
                 .map(auction -> auctionMapper.toResponse(auction, clock.instant()))
                 .orElseThrow(() -> new ResourceNotFoundException("Auction", id));
+    }
+
+    /** "My auctions": everything the signed-in seller has created, drafts included, newest first. */
+    public List<AuctionResponse> listMine(Long sellerId) {
+        var now = clock.instant();
+        return auctionRepository.findBySellerIdOrderByCreatedAtDescIdDesc(sellerId).stream()
+                .map(auction -> auctionMapper.toResponse(auction, now))
+                .toList();
+    }
+
+    /** "All auctions" for admins (R35): every seller's auctions in every status, newest first. */
+    public List<AuctionResponse> listAll() {
+        var now = clock.instant();
+        return auctionRepository.findAllByOrderByCreatedAtDescIdDesc().stream()
+                .map(auction -> auctionMapper.toResponse(auction, now))
+                .toList();
     }
 
     /**

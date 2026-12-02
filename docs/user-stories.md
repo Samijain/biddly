@@ -10,6 +10,11 @@ As a visitor, I want to see all active auctions so that I can find something to 
 - AC: Sorted by "ending soon" by default.
 - AC: Shows skeleton cards while loading and a friendly message if the server is unreachable.
 
+**US-05 Browse upcoming and ended auctions** (M4 ✅)
+As a visitor, I want to see auctions that open soon and auctions that have closed so that I can plan my bids and see what things sold for.
+- AC: The auctions page has **Live**, **Upcoming** and **Ended** tabs; the tab is in the URL (`?tab=upcoming`), and search, category and sort work on every tab.
+- AC: Upcoming cards say when bidding opens; ended cards say "Sold for ₹Y" or "Closed, no bids". Drafts and cancelled auctions never appear (R33, R34).
+
 **US-02 Search and filter** (M3 ✅, Challenge 3)
 As a visitor, I want to search by keyword, filter by category and change the sort order so that I quickly find relevant items.
 
@@ -36,6 +41,12 @@ As a seller, I want to cancel my auction before anyone has bid.
 **US-13 Edit a draft auction** (M4 ✅, Challenge 6)
 As a seller, I want to change my draft before publishing so that I can fix mistakes.
 - AC: Only the owner can edit (R1, added in M5), and only while the auction is `DRAFT` (R18). Price rules are locked after publishing (R2).
+
+**US-15 Manage my auctions** (M4 ✅)
+As a seller, I want one page with everything I've put up for sale so that I can come back to a draft and publish it, and keep an eye on the rest.
+- AC: **My auctions** (`/me/auctions`, in the account menu for approved sellers) groups my auctions as Drafts, Upcoming, Live, Ended and Cancelled, with drafts first.
+- AC: A draft has **Edit** and **Publish** buttons right in the list; every auction links to its details page.
+- AC: Only I can see my drafts; anyone else gets "not found" (R33).
 
 **US-14 See the result** (Challenge 9, pulled forward from M7)
 As a seller, I want to see when my auction has closed and who won so that I can complete the sale.
@@ -99,6 +110,12 @@ As a user, I want to ask to become a seller so that I can list items once an adm
 As an administrator, I want to approve or reject seller requests so that only trusted people can list items.
 - AC: I see the pending requests, oldest first. Only an `ADMIN` can approve or reject, and only a `PENDING` request (R32).
 - Done (2026-12-01): the `/admin/seller-requests` page and endpoints, with Approve and Reject. The first admin comes from `BIDDLY_BOOTSTRAP_ADMIN_EMAIL`.
+
+**US-44 See all auctions** (✅ 2026-12-02)
+As an administrator, I want to see every seller's auctions in one place so that I can keep an eye on the whole marketplace.
+- AC: **All auctions** (`/admin/auctions`, in an admin's account menu instead of My auctions) groups every auction as Drafts, Upcoming, Live, Ended and Cancelled, and names the seller on each row.
+- AC: I can open any auction, drafts included (R35). Edit and Publish show only on my own drafts, because R1 still applies.
+- AC: Ended auctions that sold show the winner ("Won by …"), here, in My auctions and on the Ended tab.
 
 **US-40 Suspend a user** (post-MVP)
 **US-41 View audit history** (post-MVP)

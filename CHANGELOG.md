@@ -6,6 +6,40 @@ The *why* and *how* behind each change is in [docs/DEVELOPMENT_LOG.md](docs/DEVE
 
 ## [Unreleased]
 
+### Changed - Publishing after the planned start (2026-12-02)
+
+- A draft published after its start time still goes live at once, but its start time now becomes the publish time, so it shows when bidding really opened (R36).
+- That late publish is refused with `422 AUCTION_TOO_SHORT` if less than 10 minutes of bidding would remain. Before, R24's minimum was checked only on create and edit, so a draft could go live for a minute or two.
+- 4 new tests in `AuctionTest`. 244/244 backend tests.
+
+### Added - All auctions for admins, and the winner on ended auctions (2026-12-02)
+
+- `GET /api/v1/admin/auctions` and the **All auctions** page (`/admin/auctions`): every seller's auctions in every status, grouped like My auctions, with the seller's name on each row. It replaces My auctions in an admin's menu; Edit and Publish appear only on the admin's own drafts (R1) (US-44).
+- Admins can open any draft's details page (R35, an exception to R33). `CurrentUser.isAdmin` reads the token's `role` claim.
+- Ended auctions that sold show a green **Won by …** chip with a trophy: on the Ended tab's cards, and in My auctions and All auctions, where the row also gets a green edge.
+- 3 new backend tests (an admin opens any draft, the list has every seller's auctions, non-admins get 401 or 403).
+
+### Changed - Signed-in users skip the sign-in and register pages (2026-12-02)
+
+- `RedirectIfSignedIn` wraps `/sign-in` and `/register`: a signed-in user who opens them goes where they were heading, or to `/auctions`.
+
+### Fixed - Google sign-in refused after a backend restart (2026-12-02)
+
+- Every Google sign-in failed with `401 INVALID_GOOGLE_TOKEN` when the backend was started without `GOOGLE_CLIENT_ID`: the client ID was empty, so no token's audience could match. The `dev` profile now also reads `backend/.env.local` (ignored by Git), so the setting survives restarts. A terminal variable still wins.
+- The backend warns at startup when the client ID is empty, and logs which check refused a Google token (signature or expiry, issuer, audience, unverified email). The response is still the same single message.
+
+### Added - Browse every auction, "My auctions" and private drafts (2026-12-02)
+
+- The auctions page has **Live**, **Upcoming** and **Ended** tabs (`?tab=upcoming`, `?tab=ended`), keeping search, category and sort. Cards show "Opens ..." for upcoming auctions and "Sold for" or "Closed, no bids" for ended ones (`auctionDisplay.ts`) (US-05).
+- Tidier header: only **Home** and **Auctions** (renamed from "Live auctions") stay in the bar. My bids, My auctions, Seller requests and Sign out moved into an account menu under the user's name and avatar, which also gives phones the links the bar hides. On phones **Sell an item** shrinks to its "+" icon.
+- `GET /api/v1/me/auctions` and the **My auctions** page (`/me/auctions`, in the account menu for approved sellers): every one of my auctions grouped as Drafts, Upcoming, Live, Ended and Cancelled, with **Edit** and **Publish** right on each draft (US-15).
+- A draft is private to its seller: anyone else gets `404`, the same as for a missing id (R33). The public list accepts only `SCHEDULED`, `ACTIVE` and `COMPLETED`; other statuses get `400 STATUS_NOT_PUBLIC` (R34, new `BadRequestException`).
+- 11 new backend tests (`AuctionVisibilityIntegrationTest`) and 4 frontend tests (`auctionDisplay.test.ts`). 237/237 backend, 45/45 frontend.
+
+### Added - January 2027 demo auctions (2026-12-02)
+
+- Dev seed: 18 more sample auctions from the three demo sellers, across all six categories. 10 are live from when the seed runs and end on different days from 3 to 28 January 2027; 8 are scheduled to start on different days from 2 to 19 January. Each is added once, by title, so existing dev databases get them too.
+
 ### Changed - Admins are approved sellers by default (2026-12-01)
 
 - `User.makeAdmin()` also sets the seller status to `APPROVED`. `AdminBootstrap` now also approves an existing admin who can't sell yet.
